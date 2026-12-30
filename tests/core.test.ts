@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
-import { denyRules, installSkill } from "../src/agents.ts";
+import { denyRules, guide, installSkill } from "../src/agents.ts";
 import { draftCases, caseApproved, approveCase, parseCases } from "../src/cases.ts";
 import { compare, readNumber } from "../src/checks.ts";
 import { openDb } from "../src/db.ts";
@@ -18,7 +18,7 @@ import { projectDir, secretsDir } from "../src/paths.ts";
 import { makePlan } from "../src/plan.ts";
 import { addProject, loadProject, missingRoles } from "../src/projects.ts";
 import { earlierRuns, linkRelease } from "../src/releases.ts";
-import { dropOldVideos, prunePassed, render } from "../src/report.ts";
+import { changes, dropOldVideos, prunePassed, render } from "../src/report.ts";
 import { addDraft, approveRule, diffRules, loadRules, parseRules, replaceRules, ruleApproved } from "../src/rules.ts";
 import { importRun, listRuns, loadRun } from "../src/runs.ts";
 import { setSecret } from "../src/secrets.ts";
@@ -184,6 +184,10 @@ test("report: escaping and video cleanup", () => {
     kase("B", "FAIL", { evidence: ["evidence/B.webm"] }),
   ], { finished_at: "2026-02-01T00:00:00Z" });
   assert.match(render(r), /&lt;b&gt;/);
+  assert.ok(render(r).indexOf('id="B"') < render(r).indexOf('id="A"'), "failed cases come first");
+  assert.match(render({ ...r, gaps: ["<i>"] }), /Gap: &lt;i&gt;/);
+  assert.deepEqual(changes(r, report([kase("A", "FAIL")])), ["A: FAIL, now PASS", "B: new, FAIL"]);
+  assert.match(render(r, report([kase("A", "FAIL")])), /A: FAIL, now PASS/);
   prunePassed(r, join(runs, "new"));
   assert.deepEqual(r.cases.map(c => c.evidence), [["evidence/A.png"], ["evidence/B.webm"]]);
   dropOldVideos(r, join(runs, "new"));
@@ -287,7 +291,11 @@ test("knowledge: web page, PDF and Nepali text are searchable and separate per p
 
 test("skill: installs, and its examples are valid", () => {
   process.env.CLAUDE_CONFIG_DIR = join(tmp, "claude");
-  assert.throws(() => installSkill("other"), /not supported/);
+  assert.throws(() => installSkill("other"), /qa guide/);
+  const home = process.env.HOME;
+  process.env.HOME = join(tmp, "user");
+  try { assert.equal(installSkill("codex"), join(tmp, "user/.agents/skills/ai-qa/SKILL.md")); } finally { process.env.HOME = home; }
+  assert.match(guide(), /^# AI-QA/);
   const path = installSkill("claude");
   assert.equal(path, join(tmp, "claude/skills/ai-qa/SKILL.md"));
   const skill = readFileSync(path, "utf8");

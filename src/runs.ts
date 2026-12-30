@@ -45,6 +45,14 @@ export function loadRun(db: DatabaseSync, id: number): Report {
 
 export function writeSummary(db: DatabaseSync, run: RunRow): string {
   const file = join(run.folder, "summary.html");
-  writeFileSync(file, render(loadRun(db, run.id)));
+  writeFileSync(file, summaryOf(db, run.id));
   return file;
+}
+
+/** The summary page, compared with the run of the same release before it. */
+export function summaryOf(db: DatabaseSync, id: number): string {
+  const report = loadRun(db, id);
+  const previous = db.prepare(`SELECT p.id FROM runs p JOIN runs r ON r.id = ? WHERE p.project = r.project AND p.environment = r.environment AND p.release_id = r.release_id
+    AND p.status = 'done' AND p.finished_at < r.finished_at ORDER BY p.finished_at DESC LIMIT 1`).get(id);
+  return render(report, previous && loadRun(db, previous.id as number));
 }

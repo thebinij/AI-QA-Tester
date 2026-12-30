@@ -36,3 +36,24 @@ export function textItems(html: string, wholePage = false): string[] {
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#x27;" };
 export const escapeHtml = (value: unknown) => String(value).replace(/[&<>"']/g, c => ESCAPES[c]!);
+
+const STYLE = `:root{color-scheme:light dark;--line:#8884;--soft:#8881;--good:#1a7f37;--bad:#cf222e;--wait:#9a6700}
+@media(prefers-color-scheme:dark){:root{--good:#4ac26b;--bad:#ff7b72;--wait:#d4a72c}}
+*{box-sizing:border-box}body{font:15px/1.5 system-ui,sans-serif;margin:0 auto;max-width:980px;padding:24px 16px 64px}
+h1{font-size:24px;margin:8px 0}h2{font-size:18px;margin:32px 0 8px}h3{font-size:16px;margin:0}p{margin:6px 0}ul{margin:6px 0;padding-left:20px}
+section,article{border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:12px 0}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+code{background:var(--soft);padding:2px 6px;border-radius:4px;overflow-wrap:anywhere}video,img{max-width:100%;border:1px solid var(--line);border-radius:6px}
+video{width:640px}figure{margin:10px 0}dl{display:grid;grid-template-columns:90px 1fr;gap:4px 12px;margin:8px 0}dt{opacity:.7}dd{margin:0;overflow-wrap:anywhere}
+.tag{font-weight:600;color:var(--wait)}.PASS,.READY_FOR_QA_REVIEW{color:var(--good)}.FAIL,.FLAKY,.HOLD{color:var(--bad)}.muted{opacity:.7}
+button{font:inherit;padding:6px 14px;border-radius:6px;border:1px solid var(--bad);color:var(--bad);background:none;cursor:pointer}summary{cursor:pointer}`;
+
+/** A complete page. `body` must already be escaped. */
+export const page = (title: string, body: string, script = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>${escapeHtml(title)}</title><style>${STYLE}</style>${script}</head><body><main>${body}</main></body></html>
+`;
+const WORDS: Record<string, string> = { READY_FOR_QA_REVIEW: "Ready for your review", HOLD: "Hold", PASS: "Passed", FAIL: "Failed", FLAKY: "Flaky", BLOCKED: "Blocked", NEEDS_CLARIFICATION: "Needs clarification", NOT_RUN: "Not run" };
+export const tag = (status: string) => `<span class="tag ${escapeHtml(status)}">${escapeHtml(WORDS[status] ?? status)}</span>`;
+
+/** Date and time on this computer's clock, for example 2026-01-31 14:05. */
+export const when = (iso?: string) => iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" }) : "";

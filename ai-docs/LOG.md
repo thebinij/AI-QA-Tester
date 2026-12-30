@@ -14,6 +14,12 @@ This file is public. Never write passwords, real data or private project names h
 
 ---
 
+## 2026-12-30: Dashboard, full summary, and more agents
+- Changed: added `src/server.ts` and `src/todo.ts`, `qa serve` (in the background, `qa serve stop`), `qa guide`, and `qa install-skill codex | opencode`. The summary now shows the reasons for a hold, changes since the last run, failed cases first, time and test data.
+- Why: plain pages from Node's own HTTP server instead of React and Fastify: three screens need no build and no new dependency. Approving stays in the terminal, because an agent could call the dashboard's address too. The dashboard shows the command instead.
+- Tested: a run was watched live in a browser and stopped from it. Requests with a foreign Host or Origin, and files outside a run, are refused.
+- Open: Codex and opencode were not tried. Codex may ask for permission, because `qa` writes outside the project folder and uses the network. Replays are not built.
+
 ## 2026-12-30: Agent skill, `qa install-skill` and `qa doctor`
 - Changed: added `src/skill/SKILL.md`, `src/agents.ts` and the two commands. The build copies the skill to `dist/`.
 - Why: `qa install-skill` prints the permission rules and does not edit `settings.json`, because that file belongs to the developer.

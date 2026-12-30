@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,15 +8,24 @@ import { secretsDir, workspace } from "./paths.ts";
 import { need } from "./types.ts";
 
 const SKILL = join(import.meta.dirname, "skill/SKILL.md");
-const claudeSkill = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "skills/ai-qa/SKILL.md");
+/** Where each agent looks for skills. Codex and opencode both read ~/.agents. */
+const FOLDERS: Record<string, () => string> = {
+  claude: () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+  codex: () => join(homedir(), ".agents"),
+  opencode: () => join(homedir(), ".agents"),
+};
+const skillPath = (agent: string) => join(FOLDERS[agent]!(), "skills/ai-qa/SKILL.md");
 
 export function installSkill(agent: string): string {
-  need(agent === "claude", "Use: qa install-skill claude. Other agents are not supported yet.");
-  const path = claudeSkill();
+  need(Object.hasOwn(FOLDERS, agent), `Use: qa install-skill ${Object.keys(FOLDERS).join(" | ")}. For any other agent, tell it: run "qa guide" and follow it.`);
+  const path = skillPath(agent);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, readFileSync(SKILL));
   return path;
 }
+
+/** The skill without its header, for agents that do not know skills. */
+export const guide = () => readFileSync(SKILL, "utf8").replace(/^---\n[\s\S]*?\n---\n+/, "");
 
 /** Claude Code settings that keep the agent away from passwords and approvals. `//` starts an absolute path there. */
 export const denyRules = () => ({
@@ -39,12 +48,11 @@ export async function doctor(): Promise<Finding[]> {
   const problem = await testBrowser(dir);
   rmSync(dir, { recursive: true, force: true });
   found.push({ ok: !problem, what: "Browser and video", fix: `${problem}\nIn the AI-QA folder run: npx playwright-cli install-browser chromium` });
-  try {
-    found.push({ ok: true, what: `Claude Code ${execFileSync("claude", ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()}` });
-  } catch {
-    found.push({ ok: false, what: "Claude Code", fix: "Install it and sign in: https://code.claude.com" });
+  const agents = Object.keys(FOLDERS).filter(agent => !spawnSync(agent, ["--version"], { stdio: "ignore" }).error);
+  found.push({ ok: agents.length > 0, what: `Coding agent: ${agents.join(", ") || "none found"}`, fix: "Install Claude Code, Codex or opencode, and sign in. Another agent works too: tell it to run \"qa guide\"." });
+  for (const agent of agents) {
+    const ok = existsSync(skillPath(agent)) && readFileSync(skillPath(agent), "utf8") === readFileSync(SKILL, "utf8");
+    found.push({ ok, what: `Skill for ${agent}`, fix: `Missing or outdated. If you use ${agent}, run: qa install-skill ${agent}` });
   }
-  const installed = existsSync(claudeSkill()) && readFileSync(claudeSkill(), "utf8") === readFileSync(SKILL, "utf8");
-  found.push({ ok: installed, what: "Skill for Claude Code", fix: "Missing or outdated. Run: qa install-skill claude" });
   return found;
 }
