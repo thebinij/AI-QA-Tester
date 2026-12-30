@@ -36,7 +36,7 @@ export function startRun(db: DatabaseSync, project: Project, release: string, en
   need(project.environments[env], `Unknown environment ${env}. Known: ${Object.keys(project.environments).join(", ")}`);
   needSettings(db, project, env);
   const active = db.prepare("SELECT run_id FROM runs WHERE project = ? AND environment = ? AND status = 'running'").get(project.name, env);
-  need(!active, `${active?.run_id} is still running on ${env}. Continue it (qa run status ${project.name}) or end it (qa run finish ${project.name}).`);
+  need(!active, `${active?.run_id as string} is still running on ${env}. Continue it (qa run status ${project.name}) or end it (qa run finish ${project.name}).`);
   const all = loadCases(project, loadRules(project.name), release);
   let wanted = options.cases?.length ? options.cases : all.map(c => c.id);
   if (options.failed) {
@@ -127,7 +127,7 @@ function current(db: DatabaseSync, run: Run) {
   return open;
 }
 
-const empty = (c: TestCase, status: Status, reason: string): CaseResult => ({ id: c.id, status, expected: c.expected, actual: "", reason, evidence: [], attempts: 0 });
+const empty = (c: TestCase, result: Status, reason: string): CaseResult => ({ id: c.id, status: result, expected: c.expected, actual: "", reason, evidence: [], attempts: 0 });
 const videoName = (c: TestCase, attempt: number) => `${c.id}${attempt > 1 ? `.retry${attempt - 1}` : ""}`;
 
 export async function startCase(db: DatabaseSync, run: Run, id: string): Promise<{ result?: CaseResult; case?: TestCase }> {
@@ -178,7 +178,7 @@ export async function act(db: DatabaseSync, s: browser.Session, command: string,
   db.prepare("UPDATE case_attempts SET actions = ? WHERE run = ? AND finished_at IS NULL").run(JSON.stringify([...open.attempt.actions, [command, ...args]]), run.row.id);
   const filled = args.map(a => fillIn(a, data));
   // named before the click, because the element may be gone after it. Kept only if the command worked, so dead ends are not repeated
-  const step = LOOKS.includes(command) ? undefined : await Promise.all(filled.map((a, i) => i < (ELEMENTS[command] ?? 0) ? browser.lastingName(s, a) : a));
+  const step = LOOKS.includes(command) ? undefined : await Promise.all(filled.map(async (a, i) => i < (ELEMENTS[command] ?? 0) ? browser.lastingName(s, a) : a));
   const from = Date.now();
   try {
     const out = await browser.browse(s, command, filled);
@@ -330,14 +330,14 @@ export async function endCase(db: DatabaseSync, run: Run, blocked?: string, who 
   const what = (id: string) => c.checks.find(k => k.id === id)!.what;
   const tell = (list: typeof rows) => list.map(r => `${what(r.check_id)}: expected ${r.expected}, found ${r.actual} in ${r.element}.`).join(" ");
   const folder = join(run.row.folder, "evidence");
-  const [status, reason]: [Status, string] = failed ? ["FAIL", ""]
+  const [outcome, reason]: [Status, string] = failed ? ["FAIL", ""]
     : blocked !== undefined ? ["BLOCKED", `${who}: ${blocked}`]
     : !api ? ["BLOCKED", "The browser closed before the API calls could be read."] : ["PASS", ""];
   const [judged] = judge(run.project.api_prefix, run.rules.modules[c.module], [{
-    id: c.id, status, expected: c.expected, reason, actual: status === "BLOCKED" ? "" : tell(failed ? rows.filter(r => !r.matched) : rows), attempts: attempt.attempt, api: api ?? [],
+    id: c.id, status: outcome, expected: c.expected, reason, actual: outcome === "BLOCKED" ? "" : tell(failed ? rows.filter(r => !r.matched) : rows), attempts: attempt.attempt, api: api ?? [],
     kind: c.kind ?? (c.action ? "write" : "load"), ...(c.action && { action: c.action }),
     // names of extra tabs and retries all start with the case id and a dot or a tab number
-    evidence: readdirSync(folder).filter(f => f.startsWith(`${c.id}.`) || new RegExp(`^${c.id}-\\d+\\.webm$`).test(f)).sort().map(f => `evidence/${f}`), ...(clip && { clip }),
+    evidence: readdirSync(folder).filter(f => f.startsWith(`${c.id}.`) || new RegExp(`^${c.id}-\\d+\\.webm$`).test(f)).toSorted().map(f => `evidence/${f}`), ...(clip && { clip }),
   }]) as [CaseResult];
   const first = db.prepare("SELECT status FROM case_attempts WHERE run = ? AND case_id = ? AND attempt = 1 AND finished_at IS NOT NULL").get(run.row.id, c.id);
   if (judged.status === "PASS" && first?.status === "FAIL") {

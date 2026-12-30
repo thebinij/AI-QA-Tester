@@ -25,7 +25,7 @@ export function makePlan(db: DatabaseSync, project: string, noteFile: string): {
   const text = items.join(" ").toLowerCase();
   const modulesDir = join(dir, "memory/modules");
   const modules = existsSync(modulesDir)
-    ? readdirSync(modulesDir).filter(f => f.endsWith(".md") && text.includes(stem(f.slice(0, -3)))).sort() : [];
+    ? readdirSync(modulesDir).filter(f => f.endsWith(".md") && text.includes(stem(f.slice(0, -3)))).toSorted() : [];
   const earlier = earlierRuns(db, project, source);
   const rows = items.map((item, i) => `| R${i + 1} | ${item.replaceAll("|", "/")} |  |  |  |`).join("\n");
   mkdirSync(join(dir, "releases/plans"), { recursive: true });

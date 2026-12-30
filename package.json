@@ -18,7 +18,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node -e \"fs.cpSync('src/skill', 'dist/skill', {recursive: true})\"",
     "check": "tsc --noEmit",
-    "test": "npm run check && node --test \"tests/*.test.ts\"",
+    "lint": "oxlint",
+    "test": "npm run check && npm run lint && node --test \"tests/*.test.ts\"",
     "prepack": "npm run build"
   },
   "dependencies": {
@@ -31,6 +32,8 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "oxlint": "^1.100.0",
+    "oxlint-tsgolint": "^7.1.2000",
     "typescript": "^7.1.2"
   }
 }

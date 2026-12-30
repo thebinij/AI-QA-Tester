@@ -191,8 +191,8 @@ test("run: a setting changed during a case stops the testing, but not the ending
   const run = begin([kase("SET", { checks: [{ id: "title", what: "Title", equals: "Orders" }] })]);
   await startCase(db, run, "SET");
   const file = join(process.env.AI_QA_HOME!, "projects/store/project.yaml");
-  const before = readFileSync(file, "utf8");
-  writeFileSync(file, before + "session_api: [/orders]\n");
+  const saved = readFileSync(file, "utf8");
+  writeFileSync(file, saved + "session_api: [/orders]\n");
   try {
     const changed = activeRun(db, "store");
     await assert.rejects(checkCase(db, changed, "title", "role=heading"), /they changed/);
@@ -202,7 +202,7 @@ test("run: a setting changed during a case stops the testing, but not the ending
     assert.equal((await finishRun(db, changed)).report.verdict, "HOLD");
     assert.throws(() => startRun(db, changed.project, "v1", "uat"), /they changed/);
   } finally {
-    writeFileSync(file, before);
+    writeFileSync(file, saved);
   }
 });
 

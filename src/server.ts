@@ -93,13 +93,13 @@ function projects(db: DatabaseSync): string {
       if (!(err instanceof UserError)) throw err;
       todo = `<p class="FAIL">${e(err.message)}</p>`;
     }
-    const running = db.prepare("SELECT id, run_id, release_id, environment FROM runs WHERE project = ? AND status = 'running'").all(name);
-    const done = listRuns(db, name).filter(r => !running.some(x => x.id === r.id)).sort((a, b) => (b.finished_at ?? "").localeCompare(a.finished_at ?? ""));
+    const active = db.prepare("SELECT id, run_id, release_id, environment FROM runs WHERE project = ? AND status = 'running'").all(name) as { id: number; release_id: string; environment: string }[];
+    const done = listRuns(db, name).filter(r => !active.some(x => x.id === r.id)).toSorted((a, b) => (b.finished_at ?? "").localeCompare(a.finished_at ?? ""));
     const results = db.prepare("SELECT count(*) AS total, count(*) FILTER (WHERE status = 'PASS') AS passed FROM case_results WHERE run = ?");
-    const passed = (id: number) => { const n = results.get(id)!; return `${n.passed} of ${n.total} passed`; };
+    const passed = (id: number) => { const n = results.get(id) as { passed: number; total: number }; return `${n.passed} of ${n.total} passed`; };
     const table = (rows: typeof done) => `<table>${rows.map(r => `<tr><td><a href="/run/${r.id}/">${e(r.release_id)}</a></td><td>${e(r.environment)}</td><td>${tag(r.verdict)}</td><td>${passed(r.id)}</td><td class="muted">${when(r.finished_at)}</td></tr>`).join("")}</table>`;
     return `<section><div class="row"><h2>${e(name)}</h2><span><a href="/project/${e(name)}/memory">What the agent knows</a> &nbsp; <a href="/project/${e(name)}/">Settings</a></span></div>${todo}
-${running.map(r => `<p><span class="tag">Running now:</span> <a href="/run/${r.id}/">${e(r.release_id)} on ${e(r.environment)}</a>${progress(name, r.environment as string)}</p>`).join("")}${start}
+${active.map(r => `<p><span class="tag">Running now:</span> <a href="/run/${r.id}/">${e(r.release_id)} on ${e(r.environment)}</a>${progress(name, r.environment)}</p>`).join("")}${start}
 ${done.length ? table(done.slice(0, RECENT)) : `<p class="muted">No finished runs yet. Tell your agent: test this release for ${e(name)}</p>`}
 ${done.length > RECENT ? `<details id="older-${e(name)}"><summary>${count(done.length - RECENT, "older run")}</summary>${table(done.slice(RECENT))}</details>` : ""}</section>`;
   };

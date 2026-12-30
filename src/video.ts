@@ -10,7 +10,7 @@ export type Span = { from: number; to: number };
 /** Where each moment of the old video is in the short one. A long step keeps its start and its end. All in milliseconds. */
 export function shortTime(steps: Span[]): (time: number) => number {
   const shown: Span[] = [];
-  for (const { from, to } of steps.flatMap(s => [{ from: s.from - 400, to: Math.min(s.from + 1200, s.to + 800) }, { from: Math.max(s.from, s.to - 600), to: s.to + 800 }]).sort((a, b) => a.from - b.from)) {
+  for (const { from, to } of steps.flatMap(s => [{ from: s.from - 400, to: Math.min(s.from + 1200, s.to + 800) }, { from: Math.max(s.from, s.to - 600), to: s.to + 800 }]).toSorted((a, b) => a.from - b.from)) {
     const last = shown.at(-1);
     if (last && from <= last.to) last.to = Math.max(last.to, to);
     else shown.push({ from: Math.max(0, from), to });
