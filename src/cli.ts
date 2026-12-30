@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { denyRules, doctor, installSkill } from "./agents.ts";
 import { closeBrowser, openBrowser } from "./browser.ts";
 import { approveCase, caseApproved, draftCases, loadCases, testData } from "./cases.ts";
 import { openDb } from "./db.ts";
@@ -18,6 +19,9 @@ import { ask, confirm, requireTerminal } from "./terminal.ts";
 import { need, UserError, type CaseResult } from "./types.ts";
 
 const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
+
+  qa doctor                                               check this computer
+  qa install-skill claude                                 teach your agent to use qa
 
   qa project add <project> [--env uat --url https://... --roles admin,editor]
   qa project list
@@ -309,7 +313,20 @@ async function testCase([action, ...args]: string[]) {
   else throw new UserError("Use: qa case start | before | check | end | block");
 }
 
-const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, knowledge, rules, draft, run, report, plan, memory, browser, cases, case: testCase };
+async function checkComputer() {
+  for (const { ok, what, fix } of await doctor()) {
+    console.log(`${ok ? "ok     " : "PROBLEM"} ${what}${ok ? "" : `\n        ${fix}`}`);
+    if (!ok) process.exitCode = 1;
+  }
+  if (process.env.ANTHROPIC_API_KEY) console.log("note    ANTHROPIC_API_KEY is set. Claude Code may bill that key instead of using your subscription.");
+}
+
+function skill([agent = ""]: string[]) {
+  console.log(`Installed ${installSkill(agent)}\nStart a new Claude Code session and say, for example: "explore <project>" or "test this release for <project>".`);
+  console.log(`\nRecommended: add these rules to your Claude Code settings.json. They keep the agent away from passwords and approvals.\n${JSON.stringify(denyRules(), null, 2)}`);
+}
+
+const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, knowledge, rules, draft, run, report, plan, memory, browser, cases, case: testCase, doctor: checkComputer, "install-skill": skill };
 
 try {
   const command = Object.hasOwn(COMMANDS, group) ? COMMANDS[group] : undefined;
