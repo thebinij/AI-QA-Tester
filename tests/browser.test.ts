@@ -7,7 +7,7 @@ import { after, before, test } from "node:test";
 import { browse, closeBrowser, openBrowser, type Session } from "../src/browser.ts";
 import { openDb } from "../src/db.ts";
 import { projectDir, secretsDir } from "../src/paths.ts";
-import { addProject, loadProject } from "../src/projects.ts";
+import { addProject, approveSettings, loadProject } from "../src/projects.ts";
 import { setSecret } from "../src/secrets.ts";
 import { startShop } from "./shop.ts";
 
@@ -21,6 +21,7 @@ before(async () => {
   shop = await startShop();
   const db = openDb();
   addProject(db, "shop", "uat", shop.url, ["admin", "wrong"]);
+  approveSettings(db, loadProject("shop"), "uat");
   db.close();
   setSecret("shop", "uat", "admin", "qa@example.com", "s3cret-pass");
   setSecret("shop", "uat", "wrong", "qa@example.com", "not-the-pass");
@@ -96,6 +97,10 @@ test("browser: command line, with a token refresh allowed", async () => {
   const qa = (...args: string[]) => new Promise<string>(done =>
     execFile(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), "browser", "shop", "uat", "admin", ...args], (_, out, err) => done(out + err)));
   const count = shop.orders.length;
+  assert.match(await qa("open"), /not approved, or they changed/);
+  const db = openDb();
+  approveSettings(db, loadProject("shop"), "uat");
+  db.close();
   assert.match(await qa("open"), /Logged in as admin/);
   await qa("click", button("Add order"));
   assert.equal(shop.orders.length, count + 1);

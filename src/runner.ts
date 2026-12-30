@@ -6,7 +6,7 @@ import { caseApproved, fillIn, loadCases, testData, type TestCase } from "./case
 import { compare, readNumber, type Check } from "./checks.ts";
 import { judge, relevantCalls, verdict } from "./judge.ts";
 import { projectDir } from "./paths.ts";
-import { loadProject, type Project } from "./projects.ts";
+import { loadProject, needSettings, type Project } from "./projects.ts";
 import { dropOldVideos, prunePassed } from "./report.ts";
 import { loadRules, ruleApproved, type Rules } from "./rules.ts";
 import { loadRun, writeSummary, type RunRow } from "./runs.ts";
@@ -26,6 +26,7 @@ const now = () => new Date().toISOString();
 
 export function startRun(db: DatabaseSync, project: Project, release: string, env: string, options: { cases?: string[]; failed?: boolean; minutes?: number } = {}): Run {
   need(project.environments[env], `Unknown environment ${env}. Known: ${Object.keys(project.environments).join(", ")}`);
+  needSettings(db, project, env);
   const active = db.prepare("SELECT run_id FROM runs WHERE project = ? AND environment = ? AND status = 'running'").get(project.name, env);
   need(!active, `${active?.run_id} is still running on ${env}. Continue it (qa run status ${project.name}) or end it (qa run finish ${project.name}).`);
   const all = loadCases(project, loadRules(project.name), release);
@@ -122,6 +123,7 @@ const empty = (c: TestCase, status: Status, reason: string): CaseResult => ({ id
 const videoName = (c: TestCase, attempt: number) => `${c.id}${attempt > 1 ? `.retry${attempt - 1}` : ""}`;
 
 export async function startCase(db: DatabaseSync, run: Run, id: string): Promise<{ result?: CaseResult; case?: TestCase }> {
+  needSettings(db, run.project, run.row.environment);
   const c = planned(run, id);
   const open = openAttempt(db, run);
   need(!open, `${open?.c.id} is still open. End it first: qa case end, or qa case block <reason>`);
@@ -156,6 +158,7 @@ export async function startCase(db: DatabaseSync, run: Run, id: string): Promise
 
 /** A browser command. During a case it is logged, and {{placeholders}} become this run's test data. */
 export async function act(db: DatabaseSync, s: browser.Session, command: string, args: string[]): Promise<string> {
+  needSettings(db, s.project, s.env);
   const row = db.prepare("SELECT 1 FROM runs WHERE project = ? AND environment = ? AND status = 'running'").get(s.project.name, s.env);
   const run = row && activeRun(db, s.project.name, s.env);
   const open = run && openAttempt(db, run);
@@ -185,6 +188,7 @@ const checkRows = (db: DatabaseSync, run: Run, c: TestCase, attempt: number) =>
 
 /** Notes the number before the change, for a changes_by check. */
 export async function readBefore(db: DatabaseSync, run: Run, id: string, target: string): Promise<number> {
+  needSettings(db, run.project, run.row.environment);
   const { c, attempt } = current(db, run);
   need(findCheck(c, id).changes_by !== undefined, `Check ${id} does not count a change.`);
   need(!(id in attempt.numbers), `The number for ${id} was already read: ${attempt.numbers[id]}.`);
@@ -202,6 +206,7 @@ const writes = (run: Run, c: TestCase, calls: browser.Call[]) =>
 
 /** The program reads the page, compares, and saves a screenshot. Each check counts once per attempt. */
 export async function checkCase(db: DatabaseSync, run: Run, id: string, target?: string) {
+  needSettings(db, run.project, run.row.environment);
   const { c, attempt } = current(db, run);
   const check = findCheck(c, id);
   need(!checkRows(db, run, c, attempt.attempt).some(r => r.check_id === id), `Check ${id} was already done. Its result stays.`);
@@ -243,6 +248,8 @@ export async function checkCase(db: DatabaseSync, run: Run, id: string, target?:
 
 /** Ends the open case. The status comes from the checks and the API calls. `blocked` never hides a check that failed. */
 export async function endCase(db: DatabaseSync, run: Run, blocked?: string, who = "Reported by the agent"): Promise<CaseResult> {
+  // blocking a case must always work: it is how a run is stopped
+  if (blocked === undefined) needSettings(db, run.project, run.row.environment);
   const { c, attempt } = current(db, run);
   const rows = checkRows(db, run, c, attempt.attempt);
   const failed = rows.some(r => !r.matched);
@@ -311,6 +318,12 @@ export async function stopRun(db: DatabaseSync, run: Run) {
   return finishRun(db, run);
 }
 
+/** The open case's browser, once the agent has acted in it. Before that, the login page could be showing. */
+export function openSession(db: DatabaseSync, run: Run): browser.Session | undefined {
+  const open = openAttempt(db, run);
+  return open?.attempt.actions.length ? session(run, open.c) : undefined;
+}
+
 /** What is done and what is left, for continuing in a new session. */
 export function status(db: DatabaseSync, run: Run) {
   const done = results(db, run);
@@ -320,5 +333,5 @@ export function status(db: DatabaseSync, run: Run) {
     const byId = new Map(checked.all(run.row.id, c.id).map(r => [r.check_id, Boolean(r.matched)]));
     return c.checks.map(k => ({ what: k.what, matched: byId.get(k.id) }));
   };
-  return { open: open?.c.id, actions: open?.attempt.actions.length ?? 0, cases: run.plan.cases.map(c => ({ id: c.id, expected: c.expected, checks: checks(c), role: c.role, status: done.get(c.id)?.status ?? "to do", reason: done.get(c.id)?.reason ?? "" })) };
+  return { open: open?.c.id, actions: open?.attempt.actions ?? [], cases: run.plan.cases.map(c => ({ id: c.id, expected: c.expected, checks: checks(c), role: c.role, status: done.get(c.id)?.status ?? "to do", reason: done.get(c.id)?.reason ?? "" })) };
 }

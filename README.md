@@ -6,7 +6,7 @@ Your coding agent tests your web app. AI-QA records a video of every test and de
 - **Results you can check:** the agent clicks, but the program reads the page, checks the API calls and gives the verdict.
 - **You stay in control:** nothing is tested or changed until you approve it.
 
-> **Alpha version.** Commands and files may still change. Tested on a small local app so far, on macOS. Compare its verdicts with the videos.
+> **Alpha version.** Commands and files may still change. Tested on a small local app so far, on macOS and Linux. Windows was not tried. Compare its verdicts with the videos.
 
 ## Install
 
@@ -17,21 +17,17 @@ npm install -g https://github.com/thebinij/AI-QA-Tester/releases/latest/download
 qa setup
 ```
 
-Run the same two commands to update.
+Run the same two commands to update. Your projects and results stay.
 
 ## Test your app
 
-**1. Add your app.** It asks for the address and a test login.
-
-```sh
-qa project add shop
-```
-
-**2. Open the dashboard:** http://127.0.0.1:4600
+**1. Open the dashboard:** http://127.0.0.1:4600
 
 ```sh
 qa serve
 ```
+
+**2. Add your app** with the button "Add a project". The dashboard then shows the command that stores the test password. Run it in your terminal: it also asks you to approve the address.
 
 **3. Ask your agent**, in a new session:
 
@@ -43,7 +39,7 @@ You can also give it a release note: `Test the release note release-2.html for s
 
 **4. Approve what it wants to test.** The dashboard shows the command to run in your terminal.
 
-**5. See the results** and videos in the dashboard.
+**5. Watch the tests live** in the dashboard, then see the results and videos. You can stop a run there. To repeat approved tests, press "Run tests": Claude Code runs them in the background.
 
 Use a test environment and a test account with a plain username and password. Single sign-on, one-time codes and captcha are not supported.
 

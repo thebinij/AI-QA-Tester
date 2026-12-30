@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { closeBrowser } from "../src/browser.ts";
 import { approveCase, draftCases, loadCases, type TestCase } from "../src/cases.ts";
 import { openDb } from "../src/db.ts";
-import { addProject, loadProject, type Project } from "../src/projects.ts";
+import { addProject, approveSettings, loadProject, type Project } from "../src/projects.ts";
 import { approveRule, loadRules, replaceRules } from "../src/rules.ts";
 import { act, activeRun, checkCase, endCase, finishRun, needNoOpenCase, readBefore, startCase, startRun, type Run } from "../src/runner.ts";
 import { setSecret } from "../src/secrets.ts";
@@ -32,6 +32,7 @@ rules:
   - {id: ORD-2, module: orders, text: Not approved., source: owner}
 `);
   p = loadProject("store");
+  approveSettings(db, p, "uat");
   const rules = loadRules("store");
   approveRule(db, "store", rules, rules.rules[0]!);
 });
@@ -179,4 +180,23 @@ test("run: approval, blocking and unfinished cases", async () => {
   assert.equal(again.plan.cases.length, 4);
   await finishRun(db, again);
   assert.ok(existsSync(join(again.row.folder, "summary.html")));
+});
+
+test("run: a setting changed during a case stops the testing, but not the ending", async () => {
+  const run = begin([kase("SET", { checks: [{ id: "title", what: "Title", equals: "Orders" }] })]);
+  await startCase(db, run, "SET");
+  const file = join(process.env.AI_QA_HOME!, "projects/store/project.yaml");
+  const before = readFileSync(file, "utf8");
+  writeFileSync(file, before + "session_api: [/orders]\n");
+  try {
+    const changed = activeRun(db, "store");
+    await assert.rejects(checkCase(db, changed, "title", "role=heading"), /they changed/);
+    await assert.rejects(endCase(db, changed), /they changed/);
+    await assert.rejects(act(db, { project: changed.project, env: "uat", role: "admin" }, "snapshot", []), /they changed/);
+    assert.equal((await endCase(db, changed, "settings changed")).status, "BLOCKED");
+    assert.equal((await finishRun(db, changed)).report.verdict, "HOLD");
+    assert.throws(() => startRun(db, changed.project, "v1", "uat"), /they changed/);
+  } finally {
+    writeFileSync(file, before);
+  }
 });

@@ -8,7 +8,7 @@ npx playwright-cli install-browser chromium
 npm test
 ```
 
-`npm test` takes about 4 minutes: it drives a real browser against a small local app.
+`npm test` takes about 4 minutes: it drives a real browser against a small local app. GitHub runs it on Linux and macOS for every pull request.
 
 Run a command from source with `node src/cli.ts --help`. To try things without touching your own projects:
 
