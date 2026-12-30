@@ -1,0 +1,74 @@
+# Codebase map for AI sessions
+
+Read this instead of opening every source file. It says where things are; the code says how they work. If the two disagree, trust the code and fix this file.
+
+History and reasons are in `ai-docs/LOG.md`. Both files are public: no private project names, addresses or data.
+
+## Folders
+
+```
+src/                 TypeScript source, run directly by Node 24
+tests/               tests, run with npm test
+  core.test.ts       all current tests
+  shop.ts            small local web app for browser tests; not used by a test yet
+dist/                build output, ignored by Git; the installed qa command runs it
+ai-docs/             this map and the change log
+tsconfig.json        type check for src and tests
+tsconfig.build.json  build of src into dist
+```
+
+User data is outside the repository: see "Where your data lives" in `README.md`.
+
+## Source files
+
+| File | Does | Main exports |
+|---|---|---|
+| `cli.ts` | Reads the command line, calls the other files, prints. Holds the help text and the `COMMANDS` table | none |
+| `types.ts` | Shared types, statuses, write actions, user errors, name check | `CaseResult`, `Report`, `STATUSES`, `ACTIONS`, `UserError`, `need`, `checkName` |
+| `paths.ts` | Workspace, secrets and project folders | `workspace`, `secretsDir`, `projectDir` |
+| `db.ts` | Opens `qa.db`, runs `MIGRATIONS`, transactions | `openDb`, `transaction` |
+| `projects.ts` | Creates, loads and checks `project.yaml` | `addProject`, `loadProject`, `checkProject`, `missingRoles` |
+| `secrets.ts` | Stores test passwords; finds them in text | `getSecrets`, `setSecret`, `containsSecret` |
+| `terminal.ts` | Questions to a person; refuses without a terminal | `requireTerminal`, `ask`, `confirm` |
+| `rules.ts` | Strict `rules.yaml` reader, drafts, differences, rule approval | `parseRules`, `loadRules`, `addDraft`, `diffRules`, `replaceRules`, `ruleApproved`, `approveRule` |
+| `approvals.ts` | Saves and compares hashes of approved content, for any kind of item | `approve`, `isApproved` |
+| `knowledge.ts` | Adds documents and pages, extracts text, searches | `addSource`, `listSources`, `refreshSources`, `search` |
+| `memory.ts` | Checks, saves and loads module notes | `saveMemory`, `readMemory`, `HEADINGS` |
+| `releases.ts` | Recognises a release note by its text; finds earlier runs | `fingerprint`, `linkRelease`, `earlierRuns` |
+| `plan.ts` | Creates the one plan per release note | `makePlan` |
+| `judge.ts` | Decides status, confidence and verdict from API calls | `judge`, `verdict`, `relevantCalls` |
+| `validate.ts` | Checks a run before and after. Not used by a command yet | `validateRequest`, `validateResult` |
+| `runs.ts` | Saves, imports, lists and loads runs | `saveRun`, `importRun`, `listRuns`, `loadRun`, `writeSummary` |
+| `report.ts` | Builds `summary.html`, removes old videos. The removal is not used by a command yet | `render`, `prunePassed`, `dropOldVideos` |
+| `html.ts` | Visible text from HTML; escaping | `textItems`, `escapeHtml` |
+
+## How the files depend on each other
+
+- `cli.ts` is the only entry point. No other file imports it.
+- `types.ts` imports nothing. `paths.ts` imports only `types.ts`.
+- `judge.ts` and `validate.ts` do not touch the database.
+- `rules.ts` uses `approvals.ts`. `plan.ts` uses `releases.ts`. `runs.ts` uses `report.ts`.
+
+## Main flows
+
+- **Rules:** `qa draft rules` calls `addDraft`, which can only add. A person runs `qa rules approve`, which saves a hash. If the rule or its module changes, the hash differs and the rule is a draft again.
+- **Knowledge:** file or page, then text, then passages of about 800 characters in the `knowledge_text` table.
+- **Memory:** `saveMemory` rejects stored secrets, missing headings and files over 150 lines. It keeps the old version in `memory_history`.
+- **Verdict:** `judge` keeps only the module's own API calls and applies the status rules. `verdict` gives HOLD unless every case is PASS and there are no gaps. No command calls `judge` yet: imported runs keep the verdict in their file.
+- **Report:** `qa report` loads a run from the database and writes `summary.html` in the run's folder.
+
+## Database tables
+
+`projects`, `runs`, `case_results`, `approvals`, `releases`, `memory_history`, `knowledge_text` (search index).
+
+## Where to change what
+
+| To | Change |
+|---|---|
+| Add a command | A function in `cli.ts`, its entry in `COMMANDS`, `HELP`, and the README |
+| Add a command option | `parseFlags` in `cli.ts` |
+| Add a table or column | A new entry in `MIGRATIONS` in `db.ts` |
+| Add a `rules.yaml` key | `Rules` type, `parseRules`, `addDraft` and `diffRules` in `rules.ts` |
+| Add a `project.yaml` key | `Project` type, `checkProject` and `addProject` in `projects.ts`; existing files without the key must still load |
+| Add a document type | `TYPES` and `toText` in `knowledge.ts` |
+| Change a verdict rule | `judge.ts`, with a test |
