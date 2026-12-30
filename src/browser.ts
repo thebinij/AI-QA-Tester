@@ -93,10 +93,20 @@ export async function openBrowser(s: Session) {
     await step("The browser did not open.", "open", "--browser=chromium", `--config=${config}`, project.environments[env]!.url);
     const { username, password, submit } = project.login;
     const field = (label: string) => `role=textbox[name=${JSON.stringify(label)} i]`;
-    const hint = "Check the login labels in project.yaml.";
-    await step(`Login: field "${username}" not usable. ${hint}`, "fill", field(username), "--", credentials.username);
-    await step(`Login: field "${password}" not usable. ${hint}`, "fill", field(password), PASSWORD);
-    await step(`Login: button "${submit}" not usable. ${hint}`, "click", `role=button[name=${JSON.stringify(submit)} i]`);
+    const button = `role=button[name=${JSON.stringify(submit)} i]`;
+    // a page built by scripts shows its form late. Nothing is typed yet, so the message can safely say what is there
+    await step("The login page does not match the settings.", "run-code", `async page => {
+      const wanted = ${JSON.stringify([[username, field(username)], [password, field(password)], [submit, button]])};
+      try { await page.locator(wanted[0][1]).waitFor({ timeout: ${LOGIN_TIMEOUT} }); } catch {}
+      const missing = [];
+      for (const [label, target] of wanted) if (!await page.locator(target).count()) missing.push(JSON.stringify(label));
+      if (!missing.length) return;
+      const seen = (await page.locator("body").ariaSnapshot()).split("\\n").map(l => l.trim().replace(/^- /, "")).filter(l => /^(textbox|button|link|heading)/.test(l));
+      throw new Error(missing.join(", ") + " was not found. " + page.url().replace(/[?#].*/, "") + " has:\\n" + (seen.slice(0, 20).join("\\n") || "nothing to fill in or click"));
+    }`);
+    await step(`Login: field "${username}" not usable.`, "fill", field(username), "--", credentials.username);
+    await step(`Login: field "${password}" not usable.`, "fill", field(password), PASSWORD);
+    await step(`Login: button "${submit}" not usable.`, "click", button);
     // a rejected login may reload the form, so look again once the page has loaded
     await step(`Login failed for ${role}: the password field is still shown.`, "run-code", `async page => {
       const field = page.locator(${JSON.stringify(field(password))});

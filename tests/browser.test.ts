@@ -85,6 +85,11 @@ test("browser: a dialog can be answered, and leaving the app closes the browser"
   await assert.rejects(browse(s, "snapshot", []), /No open browser/);
 });
 
+test("browser: a wrong label names what the page has", async () => {
+  const wrong = { ...s, project: { ...s.project, login: { ...s.project.login, username: "User ID" } } };
+  await assert.rejects(openBrowser(wrong), (e: Error) => /"User ID" was not found[\s\S]*textbox "Email"[\s\S]*textbox "Password"[\s\S]*button "Log in"/.test(e.message) && !e.message.includes("qa@example.com"));
+});
+
 test("browser: a wrong password is a failed login", async () => {
   const wrong = { ...s, role: "wrong" };
   await assert.rejects(openBrowser(wrong), (e: Error) => /Login failed for wrong/.test(e.message) && !e.message.includes("not-the-pass"));
