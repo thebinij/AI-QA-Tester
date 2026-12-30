@@ -128,3 +128,10 @@ This file is public. Never write passwords, real data or private project names h
 - Switched off: `consistent-return` (it refuses early returns of a command), `no-unsafe-type-assertion` (database rows and JSON have no types) and `consistent-function-scoping`.
 - Its findings were unused or repeated names, unclear types and similar. None changed what AI-QA does.
 - In `cli.ts`, commands whose name is also used for a variable end in `Command`.
+
+## 2026-12-30: Agent instructions and docs checked against the code
+
+- The skill covered only release notes, although the README tells people to ask for a page. It now has a table of what to do for each kind of request.
+- The skill lists the browser commands and says that a case needs a rule, that the login page cannot be a case, and that only one session should work on a project.
+- The guide has a table of common problems.
+- `core.test.ts` checks that the skill names every browser command, and none that is refused.

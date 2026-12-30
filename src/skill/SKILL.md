@@ -1,6 +1,6 @@
 ---
 name: ai-qa
-description: Tests web apps with the `qa` command. Use when the user asks to test a release, a release note or a feature of a deployed web app, to explore an app for testing, to rerun failed test cases, or mentions AI-QA or `qa`.
+description: Tests web apps with the `qa` command. Use when the user asks to test a release, a release note or a feature of a deployed web app, to explore an app for testing, to rerun failed test cases, says how such an app must work or corrects what you know about it, or mentions AI-QA or `qa`.
 ---
 
 # AI-QA: testing a web app
@@ -17,6 +17,7 @@ You act, the program decides. You explore, draft and click. The `qa` command rea
 - Work out how the app works by yourself. Do not ask the developer for labels, pages or steps you can find in the app.
 - What the app does today is not proof that it is correct. Use it as an expected value only with a rule whose source is `observed`: its result gets low confidence. If a document and the app disagree, ask.
 - Report results as the program gives them. If a result looks wrong, say so. Do not work around it.
+- One session at a time per project and environment: two agents would share a browser and a run.
 - `qa --help` lists every command. If a command is refused, read the message: it says what to do.
 
 ## Start
@@ -26,6 +27,16 @@ You act, the program decides. You explore, draft and click. The `qa` command rea
 3. `qa run status <project>`. If a run is active, continue it instead of starting another.
 4. **Before every job:** `qa brief <project> <modules you need>`. It has the notes, rules, proven ways and linked modules. Start from it, and look for a new way only where it is silent or no longer true.
 
+**What to do next**
+
+| The developer | You |
+|---|---|
+| gives a release note | "Test a release" |
+| names a page or feature, without a note | "Test a release" without step 1. Name the release after the job, for example `orders-check`, and use the same name next time |
+| asks for a project with no rules or notes yet | "Explore a new project" for the modules you need, then test them |
+| asks to repeat a test | Start the run again with the same release. Its proven ways do most of the work |
+| says how something must work, or corrects you | "Rules grow" or "Memory", at once |
+
 ## Explore a new project
 
 Work read-only: `qa browser <project> <env> <role> open`, then `snapshot`, `click`, `goto`. Data changes are blocked.
@@ -34,7 +45,7 @@ Work read-only: `qa browser <project> <env> <role> open`, then `snapshot`, `clic
 2. Read each tutorial from start to end with `qa knowledge show <project> <id>`. Note who does what, in which order, and what each step leads to. If there is no document, ask the developer for one, or for a few sentences about what the app is for.
 3. Follow the same flow in the app, read-only. Find the modules and their pages. `qa browser <project> <env> <role> calls` lists the API calls since login, or since the case started. A module's `api` is the path of its own data, without the `api_prefix` of `project.yaml` and without paths every page calls, such as the profile. If the prefix does not match, tell the developer the right one. Where the app and the document differ, ask.
 4. Keep what you learned, as below under "Memory".
-5. Write what is correct as rules, to a file in the project's `drafts/` folder, and save them:
+5. Write what is correct as rules, to a file in the project's `drafts/` folder (`qa project list` prints the project's folder), and save them:
 
 `qa draft rules <project> <file>`
 
@@ -106,6 +117,8 @@ environment: uat
   "expected": "The order is gone", "checks": [{"id": "gone", "what": "Email", "after": "reload", "absent": "{{email}}"}]}]
 ```
 
+   - A case needs a module and at least one rule that exist. Save those first.
+   - The program logs in before each case, so the login page itself cannot be a case.
    - One case proves one thing. Cover the normal case, invalid input and limits.
    - Checks use exactly one of `equals`, `contains`, `absent` or `changes_by`.
    - After a write, check with `"after": "reload"`, so the value comes from the server.
@@ -115,7 +128,7 @@ environment: uat
    - Test data: `{{email}}`, `{{name}}`, `{{unique}}`. Never use real people's data.
    - Keep the ID and content of a case that exists already, so its proven way can be repeated.
 4. Cases that only read can run at once. For those with an `action`, ask the developer to run `qa cases approve <project> <release>`, once for all of them.
-5. `qa run start <project> <release> --note <note.html>`. To repeat only what did not pass, add `--failed`.
+5. `qa run start <project> <release> --note <note.html>`. To repeat only what did not pass, add `--failed`. If the project has several environments, add `--env <env>`.
 6. Run every case in the order listed, as below.
 7. `qa run finish <project>`.
 
@@ -124,16 +137,16 @@ environment: uat
 1. `qa case start <project> <case>` logs in, opens the module's page and starts the video. Waiting is taken out of it later, so take the time you need.
    If it says there is a proven way, run `qa case repeat <project>`: it repeats all steps and checks in one command. Then go to step 6. If a step no longer works, it says which one: go on from there yourself.
 2. For a `changes_by` check, read the number first: `qa case before <project> <check> <element>`.
-3. Act with `qa browser <project> <env> <role> <command>`. Take a `snapshot` to get element references such as `e12`. They change after every page load. Type test data as `"{{email}}"`.
+3. Act with `qa browser <project> <env> <role> <command>`. Take a `snapshot` to get element references such as `e12`. They change after every page load. Type test data as `"{{email}}"`. Commands: `snapshot`, `find`, `goto`, `reload`, `go-back`, `click`, `dblclick`, `hover`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `drag`, `upload`, `mousewheel`, `dialog-accept`, `dialog-dismiss`, `tab-list`, `tab-select`, `tab-close`. At most 60 per case.
 4. Do only what the case describes. Change or delete only records this run created, one at a time, and check the row's name first. Never use a bulk action.
 5. `qa case check <project> <check> <element>`. Point at the smallest element that shows the value. If the value is missing, point at the list or area where it should be. Leave the element out for `absent`. Each check counts once, so look before you point.
 6. `qa case end <project>`.
 
-If you cannot continue, use `qa case block <project> "<reason>"` with what you saw. Do not repeat a write before checking whether the first one worked. A failed case may be started once more, only if you pointed at the wrong element or the environment failed.
+If you cannot continue, use `qa case block <project> "<reason>"` with what you saw. Do it on the page where you are stuck: the video opens there. Do not repeat a write before checking whether the first one worked. A failed case may be started once more, only if you pointed at the wrong element or the environment failed.
 
 ## After the run
 
-1. Tell the developer the verdict (they can also see it with `qa serve`), the failed cases with expected and found values, what is unclear, test data that was not removed, and the path of `summary.html`.
+1. Tell the developer the verdict (they can also see it with `qa serve`), the failed cases with expected and found values, what is unclear, test data that was not removed, and the path of `summary.html`. The video of a failed or blocked case opens where it got stuck.
 2. A result with low confidence is not settled: say so, and point to the video.
 3. Update the memory: add what was new, fix what misled you, and clean up what `qa run finish` listed. Add rules that were missing.
 4. The steps of a passed case are saved by the program. Do not write them into the memory.

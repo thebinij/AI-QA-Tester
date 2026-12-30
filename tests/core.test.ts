@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import { denyRules, guide, installSkill, missingDenyRules } from "../src/agents.ts";
+import { COMMANDS } from "../src/browser.ts";
 import { draftCases, caseApproved, approveCase, parseCases } from "../src/cases.ts";
 import { compare, readNumber } from "../src/checks.ts";
 import { openDb } from "../src/db.ts";
@@ -420,6 +421,9 @@ test("skill: installs, and its examples are valid", () => {
   saveMemory(db, loadProject(name), "orders", example("markdown"));
   const help = spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), "--help"], { encoding: "utf8" }).stdout;
   for (const [, group, action] of skill.matchAll(/`qa ([a-z-]+) ([a-z]+)/g)) assert.match(help, new RegExp(`qa ${group} [^\\n]*\\b${action}\\b`), `${group} ${action}`);
+  const listed = /Commands: (.*?)\. At most/.exec(skill)![1]!.match(/[a-z][a-z-]+/g)!;
+  assert.deepEqual(Object.keys(COMMANDS).filter(c => !listed.includes(c)), ["screenshot", "go-forward"], "left out on purpose");
+  assert.deepEqual(listed.filter(c => !Object.hasOwn(COMMANDS, c)), []);
   for (const rule of denyRules().permissions.deny) assert.match(rule, /^(Read|Edit)\(\/\/[^/]/);
   assert.equal(missingDenyRules().rules.length, 4);
   writeFileSync(join(tmp, "claude/settings.json"), JSON.stringify(denyRules(), null, 2));

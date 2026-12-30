@@ -1,13 +1,13 @@
 # AI-QA
 
-Your coding agent tests your web app. AI-QA records a video of every test and decides what passed.
+Your coding agent tests your web app. AI-QA records a short video of every test, shows where it got stuck, and decides what passed.
 
 - **Uses the agent you already have:** Claude Code, Codex, opencode or any other. No API key.
 - **Results you can check:** the agent clicks, but the program reads the page, checks the API calls and gives the verdict.
 - **It learns your app:** it finds its own way, remembers what worked, and repeats it next time. Correct it in the dashboard, or tell your agent.
 - **Your data is safe:** tests only read, until you allow the cases that change data.
 
-> **Alpha version.** Commands and files may still change. Tested on a small local app so far, on macOS and Linux. Windows was not tried. Compare its verdicts with the videos.
+> **Alpha version.** Commands and files may still change. Tested on a small local app, and read-only on one real app, on macOS and Linux. Windows was not tried. Compare its verdicts with the videos.
 
 ## How it works
 
@@ -52,7 +52,7 @@ qa serve
 **3. Ask your agent**, in a new session:
 
 ```text
-Test the login and orders pages of the project shop.
+Test the orders page of the project shop.
 ```
 
 To help it understand your app, add a tutorial first: `qa knowledge add shop <url or file>`. You can also give it a release note: `Test the release note release-2.html for shop.`
