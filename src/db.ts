@@ -99,6 +99,8 @@ const MIGRATIONS = [`
     last_worked TEXT NOT NULL,
     PRIMARY KEY (project, module, case_id)
   );
+`, `
+  ALTER TABLE case_attempts ADD COLUMN moments TEXT NOT NULL DEFAULT '[]';
 `];
 
 export function openDb(file = join(workspace(), "qa.db")): DatabaseSync {

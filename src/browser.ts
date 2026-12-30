@@ -9,6 +9,7 @@ import type { Project } from "./projects.ts";
 import { getSecrets } from "./secrets.ts";
 import { need, UserError } from "./types.ts";
 import { isReference } from "./ways.ts";
+import { FPS } from "./video.ts";
 
 export type Session = { project: Project; env: string; role: string };
 
@@ -27,6 +28,7 @@ const LOGIN_TIMEOUT = 20_000;
 const sessionName = ({ project, env, role }: Session) => `${project.name}_${env}_${role}`;
 const folder = (s: Session) => join(projectDir(s.project.name), ".browser", sessionName(s));
 
+const COLOURS = { action: "#d97706", good: "#1a7f37", bad: "#cf222e" };
 const playwright = (s: Session, ...args: string[]) => tool(folder(s), sessionName(s), args);
 
 function tool(cwd: string, session: string, args: string[]): Promise<{ ok: boolean; out: string }> {
@@ -213,15 +215,19 @@ async function run<T>(s: Session, code: string): Promise<T | undefined> {
   return ok && out ? JSON.parse(out) as T : undefined;
 }
 
-/** Starts a case on its page: a fresh call log, then video. Writes stay blocked unless the case has one. */
-export async function startCase(s: Session, page: string, writes: boolean, video?: string) {
+/** Starts a case on its page: a fresh call log, then video. Writes stay blocked unless the case has one. Returns when the video began. */
+export async function startCase(s: Session, page: string, writes: boolean, video?: string): Promise<number> {
   if (!await run(s, "async page => Boolean(page.context().aiQa)")) await openBrowser(s);
+  const began = Date.now();
   if (video) {
-    const { ok, out } = await playwright(s, "video-start", video, "--size=960x540", "--fps=8");
+    const { ok, out } = await playwright(s, "video-start", video, `--size=${s.project.video_quality === "small" ? "960x540" : "1280x720"}`, `--fps=${FPS}`);
     need(ok, `The video did not start.\n${out}`);
+    // shows in the video what is clicked and typed into
+    await playwright(s, "video-show-actions", "--position=bottom", `--highlight-style=outline: 3px solid ${COLOURS.action}; outline-offset: 2px`);
   }
   await run(s, `async page => { Object.assign(page.context().aiQa, { writes: ${writes}, calls: [] }); return true; }`);
   await browse(s, "goto", [page]);
+  return began;
 }
 
 /** API calls since the case started, in order. A worker that only passed a request on is not a mock. */
@@ -240,7 +246,7 @@ export async function caseCalls(s: Session): Promise<Call[] | undefined> {
 export async function endCase(s: Session, video: boolean): Promise<string[] | undefined> {
   const calls = await caseCalls(s);
   await run(s, "async page => { page.context().aiQa.writes = false; return true; }");
-  if (video && existsSync(folder(s))) await playwright(s, "video-stop");
+  if (video && existsSync(folder(s))) { await playwright(s, "video-stop"); await playwright(s, "video-hide-actions"); }
   return calls?.filter(c => !c.load).map(c => c.line);
 }
 
@@ -266,14 +272,22 @@ export async function readElement(s: Session, target: string): Promise<Reading> 
 export const settle = (s: Session) =>
   run(s, `async page => { await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {}); await page.waitForTimeout(500); return true; }`);
 
-export const screenshot = async (s: Session, path: string) => { if (existsSync(folder(s))) await playwright(s, "screenshot", `--filename=${path}`); };
+const screenshot = async (s: Session, path: string) => { if (existsSync(folder(s))) await playwright(s, "screenshot", `--filename=${path}`); };
 /** What the browser shows now, for the live view. Not saved with the run. */
 export async function livePicture(s: Session): Promise<Buffer | undefined> {
   const file = join(folder(s), "live.png");
   await screenshot(s, file);
   return existsSync(file) ? readFileSync(file) : undefined;
 }
-export const videoChapter = (s: Session, title: string) => playwright(s, "video-chapter", "--", title);
+/** Frames the checked element in the video, in green or red. Only for the viewer: a problem here changes no result. Returns when it is visible. */
+export async function showCheck(s: Session, target: string, matched: boolean): Promise<number> {
+  await playwright(s, "eval", "--", "e => e.scrollIntoViewIfNeeded?.()", target);
+  await playwright(s, "highlight", `--style=outline: 4px solid ${matched ? COLOURS.good : COLOURS.bad}; background: transparent`, "--", target);
+  const visible = Date.now() + 200; // a frame later
+  await new Promise(done => setTimeout(done, matched ? 800 : 2000));
+  await playwright(s, "highlight", "--hide");
+  return visible;
+}
 /** The password if the page showed it, for comparing only. Never store or print the result. */
 export const withPassword = (s: Session, text: string) =>
   text.replaceAll(`<secret>${PASSWORD}</secret>`, () => getSecrets(s.project.name, s.env)[s.role]?.password ?? "");

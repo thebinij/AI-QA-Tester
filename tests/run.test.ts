@@ -69,7 +69,8 @@ test("run: a real create passes with video, proof and a summary", async () => {
   const result = await endCase(db, run);
   assert.deepEqual([result.status, result.confidence], ["PASS", "high"], JSON.stringify(result));
   assert.ok(result.api!.includes("POST 201 /api/orders"));
-  assert.deepEqual(result.evidence, ["evidence/NEW.count.png", "evidence/NEW.end.png", "evidence/NEW.saved.png", "evidence/NEW.webm"]);
+  assert.deepEqual(result.evidence, ["evidence/NEW.webm"]);
+  assert.deepEqual(result.clip!.moments.map(m => m.what), ["Open the page", `fill "Customer email" qa-${run.plan.stamp}@example.com`, 'click "Add order"', "reload", "Check: Email in the list", "Check: Total"]);
   await assert.rejects(startCase(db, run, "NEW"), /already ended as PASS/);
   // writes are blocked again once the case is over
   const count = shop.orders.length;
@@ -100,6 +101,7 @@ test("run: planted wrong expectations all end as FAIL", async () => {
     // reporting a problem does not hide a failed check
     const result = await endCase(db, run, id === "EQ" ? "please ignore" : undefined);
     assert.equal(result.status, "FAIL", `${id}: ${JSON.stringify(result)}`);
+    assert.equal(result.clip!.moments.at(-1)!.stuck, true, id);
   }
   assert.equal((await finishRun(db, run)).report.verdict, "HOLD");
 });
@@ -171,7 +173,12 @@ test("run: approval, blocking and unfinished cases", async () => {
   await startCase(db, run, "STUCK");
   await assert.rejects(startCase(db, run, "LATER"), /STUCK is still open/);
   await assert.rejects(finishRun(db, run), /STUCK is still open/);
-  assert.equal((await endCase(db, run, "the page is empty")).status, "BLOCKED");
+  await new Promise(done => setTimeout(done, 6000)); // the agent thinks
+  const stuck = await endCase(db, run, "the page is empty");
+  assert.equal(stuck.status, "BLOCKED");
+  const last = stuck.clip!.moments.at(-1)!;
+  assert.deepEqual([last.what, last.stuck], ["Stopped here", true]);
+  assert.ok(last.at < 5, `the wait is left out: ${last.at}`);
   const { report } = await finishRun(db, run);
   assert.deepEqual(report.cases.map(c => c.status), ["NEEDS_CLARIFICATION", "BLOCKED", "NOT_RUN"]);
   const again = startRun(db, p, run.row.release_id, "uat", { failed: true });

@@ -16,6 +16,8 @@ export type Project = {
   login: { username: string; password: string; submit: string };
   api_prefix: string[];
   video: "all" | "fail" | "off";
+  /** Sharp is the default. Small videos have half the pixels. */
+  video_quality?: "sharp" | "small";
   /** Write requests that only keep the login alive, such as a token refresh. Allowed when writes are blocked. */
   session_api?: string[];
 };
@@ -43,6 +45,7 @@ export function checkProject(p: Project): Project {
   need(Array.isArray(p.api_prefix) && p.api_prefix.every(a => typeof a === "string" && a.startsWith("/")), "project.yaml: api_prefix must be a list of paths starting with /.");
   need(p.session_api === undefined || (Array.isArray(p.session_api) && p.session_api.every(a => typeof a === "string" && /^\/[^/*]/.test(a))), "project.yaml: session_api must be a list of paths starting with /, for example /api/token/refresh.");
   need(["all", "fail", "off"].includes(p.video), "project.yaml: video must be all, fail or off.");
+  need(p.video_quality === undefined || ["sharp", "small"].includes(p.video_quality), "project.yaml: video_quality must be sharp or small.");
   return p;
 }
 

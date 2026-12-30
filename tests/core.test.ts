@@ -18,6 +18,7 @@ import { projectDir, secretsDir } from "../src/paths.ts";
 import { makePlan } from "../src/plan.ts";
 import { addProject, approveSettings, loadProject, missingRoles, needSettings, type Project } from "../src/projects.ts";
 import { earlierRuns, linkRelease } from "../src/releases.ts";
+import { retime, shortTime } from "../src/video.ts";
 import { changes, dropOldVideos, prunePassed, render } from "../src/report.ts";
 import { brief } from "../src/brief.ts";
 import { addDraft, diffRules, loadRules, parseRules, replaceRules } from "../src/rules.ts";
@@ -240,8 +241,24 @@ test("report: escaping and video cleanup", () => {
   assert.match(render(r, report([kase("A", "FAIL")])), /A: Failed, now Passed/);
   prunePassed(r, join(runs, "new"));
   assert.deepEqual(r.cases.map(c => c.evidence), [["evidence/A.png"], ["evidence/B.webm"]]);
+  const stuck = render(report([kase("B", "FAIL", { evidence: ["evidence/B.webm"], clip: { video: "evidence/B.webm", moments: [{ at: 0, what: "Open" }, { at: 65.4, what: "Check: <b>", stuck: true }] } })]));
+  assert.match(stuck, /<video [^>]*src="evidence\/B\.webm#t=65\.4"[\s\S]*Stuck at <a href="evidence\/B\.webm#t=65\.4">1:05<\/a> Check: &lt;b&gt;/);
   dropOldVideos(r, join(runs, "new"));
   assert.deepEqual(["old", "new", "newer"].map(d => existsSync(join(runs, d, "evidence/B.webm"))), [false, true, true]);
+});
+
+test("video: waiting is shortened, steps are not", () => {
+  const time = shortTime([{ from: 0, to: 1000 }, { from: 60_000, to: 60_500 }, { from: 120_000, to: 150_000 }]);
+  assert.equal(time(1500), 1500);
+  assert.ok(time(59_000) - time(2000) <= 600, "a minute of waiting takes about half a second");
+  assert.equal(time(60_500) - time(60_000), 500);
+  assert.ok(time(150_000) - time(120_000) < 2500, "a long step keeps its start and end");
+  for (let t = 0; t < 152_000; t += 100) assert.ok(time(t + 100) > time(t), `frames stay in order at ${t}`);
+  for (const bad of ["", "not a video", "\x1a\x45\xdf\xa3\x84abc"]) {
+    const path = file("bad.webm", bad);
+    assert.equal(retime(path, t => t), false);
+    assert.equal(readFileSync(path, "utf8"), bad);
+  }
 });
 
 test("validate: permissions, evidence and verdict", () => {

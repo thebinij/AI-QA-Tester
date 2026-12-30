@@ -121,7 +121,7 @@ environment: uat
 
 ## Run a case
 
-1. `qa case start <project> <case>` logs in, opens the module's page and starts the video.
+1. `qa case start <project> <case>` logs in, opens the module's page and starts the video. Waiting is taken out of it later, so take the time you need.
    If it says there is a proven way, run `qa case repeat <project>`: it repeats all steps and checks in one command. Then go to step 6. If a step no longer works, it says which one: go on from there yourself.
 2. For a `changes_by` check, read the number first: `qa case before <project> <check> <element>`.
 3. Act with `qa browser <project> <env> <role> <command>`. Take a `snapshot` to get element references such as `e12`. They change after every page load. Type test data as `"{{email}}"`.

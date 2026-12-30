@@ -52,7 +52,8 @@ function pending(db: DatabaseSync, p: Project): string {
 function edit(p: Project, form?: URLSearchParams): string {
   const value = (name: string, saved: string) => form?.get(name) ?? saved;
   const envs = Object.entries(p.environments);
-  const video = value("video", p.video);
+  const pick = (name: string, label: string, saved: string, values: Record<string, string>) =>
+    `<label>${label}<select name="${name}">${Object.entries(values).map(([key, what]) => `<option value="${key}"${key === value(name, saved) ? " selected" : ""}>${what}</option>`).join("")}</select></label>`;
   const missing = envs.flatMap(([env]) => missingRoles(p, env).map(role => `<li>${e(role)} on ${e(env)}: <code>qa secret set ${e(p.name)} ${e(env)} ${e(role)}</code></li>`));
   return `<section><h2>Test passwords</h2>${missing.length ? `<p>Missing. Run in a terminal:</p><ul>${missing.join("")}</ul>` : `<p>All stored. To change one: <code>qa secret set ${e(p.name)} &lt;env&gt; &lt;role&gt;</code></p>`}</section>
 <form method="post" action="/project/${e(p.name)}/"><section><h2>App</h2>
@@ -62,7 +63,8 @@ ${field("roles", "Roles to test as", value("roles", p.roles.join(", ")), "Separa
 <section><h2>Login page</h2><p class="muted">AI-QA finds the login form by itself. These labels matter only if a page has several forms, or logs in on another address.</p>
 ${field("username", "Username field", value("username", p.login.username))}${field("password", "Password field", value("password", p.login.password))}${field("submit", "Login button", value("submit", p.login.submit))}</section>
 <section><h2>Testing</h2>
-<label>Keep videos of<select name="video">${Object.entries({ all: "every case", fail: "cases that did not pass", off: "no case" }).map(([key, label]) => `<option value="${key}"${key === video ? " selected" : ""}>${label}</option>`).join("")}</select></label>
+${pick("video", "Keep videos of", p.video, { all: "every case", fail: "cases that did not pass", off: "no case" })}
+${pick("video_quality", "Video quality", p.video_quality ?? "sharp", { sharp: "sharp (1280 x 720)", small: "small files (960 x 540)" })}
 ${field("api_prefix", "API paths start with", value("api_prefix", p.api_prefix.join(", ")), "Separate with commas", "")}
 ${field("session_api", "Paths that only keep the login alive", value("session_api", (p.session_api ?? []).join(", ")), "Requests to these paths are always allowed, for example /api/token/refresh", "")}</section>
 <button class="main">Save settings</button></form>`;
@@ -80,6 +82,7 @@ export function saveSettings(db: DatabaseSync, name: string, form: URLSearchPara
     p.api_prefix = list(form, "api_prefix");
     p.session_api = list(form, "session_api");
     p.video = text(form, "video") as Project["video"];
+    if (form.has("video_quality")) p.video_quality = text(form, "video_quality") as Project["video_quality"];
   });
 }
 

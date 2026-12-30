@@ -6,13 +6,13 @@ import type { CaseResult, Report, Status } from "./types.ts";
 const VIDEO = [".webm", ".mp4"];
 const isVideo = (path: string) => VIDEO.includes(extname(path));
 
-/** For `video: fail`: delete videos of passed cases, unless the video is the only evidence. */
+/** For `video: fail`: delete videos of passed cases. */
 export function prunePassed(report: Report, folder: string) {
   for (const c of report.cases) {
-    const rest = c.evidence.filter(p => !isVideo(p));
-    if (c.status !== "PASS" || !rest.length) continue;
+    if (c.status !== "PASS") continue;
     for (const video of c.evidence.filter(isVideo)) rmSync(join(folder, video), { force: true });
-    c.evidence = rest;
+    c.evidence = c.evidence.filter(p => !isVideo(p));
+    delete c.clip;
   }
 }
 
@@ -50,6 +50,8 @@ function duration(from?: string, to?: string): string {
   return seconds < 60 ? `${seconds} seconds` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+
 /** The final summary of a run, built only from stored results. Links to evidence are relative to the run folder. */
 export function render(report: Report, previous?: Report): string {
   const cases = ORDER.flatMap(status => report.cases.filter(c => c.status === status));
@@ -59,13 +61,20 @@ export function render(report: Report, previous?: Report): string {
   const list = (items: string[]) => `<ul>${items.map(i => `<li>${i}</li>`).join("")}</ul>`;
   const name = (path: string) => e(basename(path, extname(path)));
 
+  /** Opens where the case got stuck. Each step is a link to its moment: the dashboard moves the player, a saved page opens the video there. */
+  const player = (path: string, moments: NonNullable<CaseResult["clip"]>["moments"]) => {
+    const stuck = moments.find(m => m.stuck);
+    const link = (m: (typeof moments)[number]) => `<a href="${e(path)}#t=${m.at}">${clock(m.at)}</a> ${e(m.what)}`;
+    return `<figure><video controls preload="metadata" src="${e(path)}${stuck ? `#t=${stuck.at}` : ""}"></video><figcaption><span class="muted">${name(path)}</span>${stuck ? `<p class="FAIL">Stuck at ${link(stuck)}</p>` : ""}
+${moments.length ? `<details${stuck ? " open" : ""}><summary>${count(moments.length, "step")}</summary><ol>${moments.map(m => `<li${m.stuck ? ` class="FAIL"` : ""}>${link(m)}</li>`).join("")}</ol></details>` : ""}</figcaption></figure>`;
+  };
   const one = (c: CaseResult) => {
     const images = c.evidence.filter(p => /\.(png|jpe?g)$/i.test(p));
     const api = c.api === undefined || c.api === null ? "not logged" : !c.api.length ? "none" : `<details><summary>${count(c.api.length, "call")}</summary>${c.api.map(e).join("<br>")}</details>`;
     return `<article id="${e(c.id)}"><h3>${e(c.id)} ${tag(c.status)}${c.confidence ? ` <span class="muted">(${e(c.confidence)} confidence)</span>` : ""}</h3><dl>
 <dt>Expected</dt><dd>${e(c.expected)}</dd>${c.actual ? `<dt>Found</dt><dd>${e(c.actual)}</dd>` : ""}${c.reason ? `<dt>Reason</dt><dd>${e(c.reason)}</dd>` : ""}
 ${c.confidence_reason ? `<dt>Proof</dt><dd>${e(c.confidence_reason)}</dd>` : ""}<dt>API calls</dt><dd>${api}</dd></dl>
-${c.evidence.filter(isVideo).map(p => `<figure><video controls preload="metadata" src="${e(p)}"></video><figcaption class="muted">${name(p)}</figcaption></figure>`).join("") || (c.attempts ? `<p class="muted">No video.</p>` : "")}
+${c.evidence.filter(isVideo).map(p => player(p, c.clip?.video === p ? c.clip.moments : [])).join("") || (c.attempts ? `<p class="muted">No video.</p>` : "")}
 ${images.length ? `<details><summary>${count(images.length, "screenshot")}</summary>${images.map(p => `<figure><img loading="lazy" alt="${name(p)}" src="${e(p)}"><figcaption class="muted">${name(p)}</figcaption></figure>`).join("")}</details>` : ""}</article>`;
   };
   const changed = previous && changes(report, previous);

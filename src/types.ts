@@ -19,6 +19,8 @@ export type CaseResult = {
   needs?: string[];
   confidence?: string;
   confidence_reason?: string;
+  /** What happens when in the video, in seconds. The step where the case got stuck is marked. */
+  clip?: { video: string; moments: { at: number; what: string; stuck?: boolean }[] };
 };
 
 export type Report = {
