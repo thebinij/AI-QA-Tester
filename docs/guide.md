@@ -10,6 +10,7 @@ Details for when you need them. To start, the [README](../README.md) is enough.
 | Change a test password | `qa secret set shop uat admin` |
 | Correct the address, login labels, API paths or videos | Settings in the dashboard, or edit `~/ai-qa/projects/shop/project.yaml` |
 | Add a project without the dashboard | `qa project add shop` |
+| Approve changed settings | `qa project approve shop` |
 | Delete a project | Settings in the dashboard, or `qa project remove shop` |
 | Add a guide or spec (web page, HTML, Markdown, text, PDF, Word) | `qa knowledge add shop <url or file>` |
 | See rules and which are approved | `qa rules show shop` |
@@ -18,6 +19,10 @@ Details for when you need them. To start, the [README](../README.md) is enough.
 | Use another port for the dashboard | `qa serve --port 4700` |
 | Stop the dashboard | `qa serve stop` |
 | See every command, or the version | `qa --help`, `qa --version` |
+
+## Protected settings
+
+You approve a project's address, production mark, login labels and API paths once per environment. `qa secret set` asks for it with the first password. After any change, nobody can log in or test until you run `qa project approve shop`. So an agent cannot send your test password to another address, or allow itself to change data.
 
 ## Agents
 

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { parse, parseDocument, stringify } from "yaml";
+import { approve, isApproved } from "./approvals.ts";
 import { closeAllBrowsers } from "./browser.ts";
 import { transaction } from "./db.ts";
 import { projectDir, workspace } from "./paths.ts";
@@ -74,6 +75,14 @@ export function loadProject(name: string): Project {
   need(project.name === name, `project.yaml: name must be ${name}, the folder name.`);
   return project;
 }
+
+/** The settings that decide where the password goes, what may be changed, and which API calls count as proof. */
+export const protectedSettings = (p: Project, env: string) =>
+  ({ url: p.environments[env]!.url, production: p.environments[env]!.production === true, login: p.login, api_prefix: p.api_prefix, session_api: p.session_api ?? [] });
+export const settingsApproved = (db: DatabaseSync, p: Project, env: string) => isApproved(db, p.name, "settings", env, protectedSettings(p, env));
+export const approveSettings = (db: DatabaseSync, p: Project, env: string) => approve(db, p.name, "settings", env, protectedSettings(p, env));
+export const needSettings = (db: DatabaseSync, p: Project, env: string) =>
+  need(settingsApproved(db, p, env), `The settings of ${p.name} on ${env} are not approved, or they changed. The developer runs: qa project approve ${p.name}`);
 
 const needNoRun = (db: DatabaseSync, name: string) =>
   need(!db.prepare("SELECT 1 FROM runs WHERE project = ? AND status = 'running'").get(name), `A run of ${name} is active. Finish or stop it first.`);

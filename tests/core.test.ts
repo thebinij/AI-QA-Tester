@@ -16,7 +16,7 @@ import { addSource, listSources, refreshSources, search } from "../src/knowledge
 import { readMemory, saveMemory } from "../src/memory.ts";
 import { projectDir, secretsDir } from "../src/paths.ts";
 import { makePlan } from "../src/plan.ts";
-import { addProject, loadProject, missingRoles } from "../src/projects.ts";
+import { addProject, approveSettings, loadProject, missingRoles, needSettings, type Project } from "../src/projects.ts";
 import { earlierRuns, linkRelease } from "../src/releases.ts";
 import { changes, dropOldVideos, prunePassed, render } from "../src/report.ts";
 import { addDraft, approveRule, diffRules, loadRules, parseRules, replaceRules, ruleApproved } from "../src/rules.ts";
@@ -64,6 +64,19 @@ test("project: files, secrets and names", () => {
   assert.throws(() => addProject(db, "../evil", "uat", "https://x.example.com", ["admin"]), /Invalid project name/);
   assert.throws(() => addProject(db, "plain", "uat", "http://x.example.com", ["admin"]), /https/);
   assert.throws(() => addProject(db, "creds", "uat", "https://u:p@x.example.com", ["admin"]), /credentials/);
+});
+
+test("project: a change of a protected setting needs a new approval", () => {
+  const p = loadProject(newProject());
+  assert.throws(() => needSettings(db, p, "uat"), /qa project approve/);
+  approveSettings(db, p, "uat");
+  needSettings(db, p, "uat");
+  needSettings(db, { ...p, roles: ["editor"], video: "off" }, "uat");
+  const changes: Partial<Project>[] = [{ environments: { uat: { url: "https://evil.example.com" } } }, { session_api: ["/api"] }, { api_prefix: ["/other"] }, { login: { ...p.login, password: "Search" } }];
+  for (const change of changes) assert.throws(() => needSettings(db, { ...p, ...change }, "uat"), /they changed/, JSON.stringify(change));
+  const live = { ...p, environments: { uat: { ...p.environments.uat!, production: true } } };
+  approveSettings(db, live, "uat");
+  assert.throws(() => needSettings(db, p, "uat"), /they changed/);
 });
 
 test("rules: strict file with the line at fault", () => {
@@ -318,7 +331,7 @@ test("command line: decisions are refused without a terminal", () => {
   replaceRules(name, RULES);
   draftCases(loadProject(name), loadRules(name), "v1", "[]");
   const qa = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), ...args], { encoding: "utf8", input: "yes\nyes\n" });
-  for (const args of [["rules", "approve", name], ["cases", "approve", name, "v1"], ["rules", "import", name, file("r.yaml", RULES)], ["secret", "set", name, "uat", "admin"], ["project", "remove", name]]) {
+  for (const args of [["rules", "approve", name], ["cases", "approve", name, "v1"], ["rules", "import", name, file("r.yaml", RULES)], ["secret", "set", name, "uat", "admin"], ["project", "remove", name], ["project", "approve", name]]) {
     const { status, stderr } = qa(...args);
     assert.equal(status, 1);
     assert.match(stderr, /by a person, in a terminal/);

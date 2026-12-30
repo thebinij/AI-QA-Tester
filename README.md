@@ -6,7 +6,7 @@ Your coding agent tests your web app. AI-QA records a video of every test and de
 - **Results you can check:** the agent clicks, but the program reads the page, checks the API calls and gives the verdict.
 - **You stay in control:** nothing is tested or changed until you approve it.
 
-> **Alpha version.** Commands and files may still change. Tested on a small local app so far, on macOS. Compare its verdicts with the videos.
+> **Alpha version.** Commands and files may still change. Tested on a small local app so far, on macOS and Linux. Windows was not tried. Compare its verdicts with the videos.
 
 ## Install
 
@@ -27,7 +27,7 @@ Run the same two commands to update. Your projects and results stay.
 qa serve
 ```
 
-**2. Add your app** with the button "Add a project". The dashboard then shows the command that stores the test password. Run it in your terminal.
+**2. Add your app** with the button "Add a project". The dashboard then shows the command that stores the test password. Run it in your terminal: it also asks you to approve the address.
 
 **3. Ask your agent**, in a new session:
 

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { caseApproved, loadCases } from "./cases.ts";
 import { projectDir } from "./paths.ts";
-import { missingRoles, type Project } from "./projects.ts";
+import { missingRoles, settingsApproved, type Project } from "./projects.ts";
 import { loadRules, ruleApproved } from "./rules.ts";
 import { UserError } from "./types.ts";
 
@@ -12,6 +12,9 @@ export function waiting(db: DatabaseSync, project: Project): { what: string; com
   const { name } = project;
   const rules = loadRules(name);
   const out = Object.keys(project.environments).flatMap(env => missingRoles(project, env).map(role => ({ what: `Password missing for ${role} on ${env}`, command: `qa secret set ${name} ${env} ${role}` })));
+  // storing a password also approves the settings, so that one command is enough
+  const changed = Object.keys(project.environments).filter(env => !settingsApproved(db, project, env) && !missingRoles(project, env).length);
+  if (changed.length) out.push({ what: `Settings to approve on ${changed.join(", ")}`, command: `qa project approve ${name}` });
   const drafts = rules.rules.filter(r => !ruleApproved(db, name, rules, r)).length;
   if (drafts) out.push({ what: `${drafts} rules to approve`, command: `qa rules approve ${name}` });
   const releases = join(projectDir(name), "releases");

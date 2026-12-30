@@ -9,7 +9,7 @@ import { addSource, listSources, refreshSources, search } from "./knowledge.ts";
 import { readMemory, saveMemory } from "./memory.ts";
 import { projectDir, VERSION } from "./paths.ts";
 import { makePlan } from "./plan.ts";
-import { addProject, loadProject, missingRoles, removeProject } from "./projects.ts";
+import { addProject, approveSettings, loadProject, missingRoles, needSettings, protectedSettings, removeProject, settingsApproved, type Project } from "./projects.ts";
 import { linkRelease } from "./releases.ts";
 import { addDraft, approveRule, diffRules, loadRules, parseRules, replaceRules, ruleApproved, rulesText } from "./rules.ts";
 import { act, activeRun, checkCase, endCase, finishRun, needNoOpenCase, readBefore, startCase, startRun, status } from "./runner.ts";
@@ -32,6 +32,7 @@ const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
   qa project add <project> [--env uat --url https://... --roles admin,editor]
   qa project list
   qa project check <project>
+  qa project approve <project>                            its address, login and API settings
   qa project remove <project>                             moves it to the "removed" folder of the workspace
   qa secret set <project> <env> <role>
 
@@ -92,6 +93,20 @@ function readFile(path: string): string {
   return readFileSync(path, "utf8");
 }
 
+/** Asks a person to approve the settings of one environment, if they changed. */
+async function settingsOk(db: ReturnType<typeof openDb>, p: Project, env: string): Promise<boolean> {
+  if (settingsApproved(db, p, env)) return true;
+  const { url, production, login, api_prefix, session_api } = protectedSettings(p, env);
+  console.log(`\n${p.name} on ${env}${production ? " (PRODUCTION, read-only)" : ""}
+  The test password is sent to: ${url}
+  Login page: "${login.username}", "${login.password}", button "${login.submit}"
+  API paths: ${api_prefix.join(", ") || "none"}
+  Allowed to send data at any time: ${session_api.join(", ") || "nothing"}`);
+  if (!await confirm("Approve these settings?")) return false;
+  approveSettings(db, p, env);
+  return true;
+}
+
 async function project([action, ...args]: string[]) {
   const db = openDb();
   if (action === "list") {
@@ -106,8 +121,10 @@ async function project([action, ...args]: string[]) {
     const env = flags.env ?? (await ask("Environment name (uat): ") || "uat");
     const roles = list((flags.roles ?? await ask("Roles, separated by commas (admin): ")) || "admin");
     console.log(`Created ${addProject(db, name, env, url, roles)}\nCheck the login labels and api_prefix in project.yaml.`);
+    const terminal = process.stdin.isTTY && process.stdout.isTTY;
+    if (terminal) approveSettings(db, loadProject(name), env); // a person just typed them
     for (const role of roles) {
-      const username = process.stdin.isTTY && process.stdout.isTTY ? await ask(`Test login for ${role}, username (empty: later): `) : "";
+      const username = terminal ? await ask(`Test login for ${role}, username (empty: later): `) : "";
       if (username) setSecret(name, env, role, username, await ask("Password (hidden): ", true));
       else console.log(`Next: qa secret set ${name} ${env} ${role}`);
     }
@@ -119,11 +136,17 @@ async function project([action, ...args]: string[]) {
     const todo = waiting(db, p);
     if (todo.length) console.log(`Waiting for the developer:\n${todo.map(t => `  ${t.what}: ${t.command}`).join("\n")}`);
     if (Object.keys(p.environments).some(env => missingRoles(p, env).length)) process.exitCode = 1;
+  } else if (action === "approve") {
+    requireTerminal("Approving settings");
+    const p = loadProject(name);
+    const open = Object.keys(p.environments).filter(env => !settingsApproved(db, p, env));
+    if (!open.length) console.log("Nothing to approve: the settings are approved.");
+    for (const env of open) console.log(await settingsOk(db, p, env) ? "Approved." : "Not approved.");
   } else if (action === "remove") {
     requireTerminal("Removing a project");
     if (!await confirm(`Remove ${name}? Its files and results move to the "removed" folder. Its stored test passwords are erased.`)) return console.log("Nothing changed.");
     console.log(`Removed. Kept in ${await removeProject(db, name)}`);
-  } else throw new UserError("Use: qa project add | list | check | remove");
+  } else throw new UserError("Use: qa project add | list | check | approve | remove");
 }
 
 async function secret([action, ...args]: string[]) {
@@ -132,6 +155,8 @@ async function secret([action, ...args]: string[]) {
   const p = loadProject(name);
   need(p.environments[env], `Unknown environment ${env}.`);
   need(p.roles.includes(role), `Unknown role ${role}. Known: ${p.roles.join(", ")}`);
+  requireTerminal("Storing a password");
+  if (!await settingsOk(openDb(), p, env)) return console.log("Nothing stored.");
   setSecret(name, env, role, await ask("Username: "), await ask("Password (hidden): ", true));
   console.log("Saved.");
 }
@@ -300,6 +325,7 @@ async function browser(args: string[]) {
   const db = openDb();
   if (command === "open" || command === "close") needNoOpenCase(db, session);
   if (command === "open") {
+    needSettings(db, project, env);
     await openBrowser(session);
     console.log(`Logged in as ${role}. Requests that change data are blocked.`);
   } else if (command === "close") {

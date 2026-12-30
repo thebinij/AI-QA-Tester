@@ -33,7 +33,7 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 | `types.ts` | Shared types, statuses, write actions, user errors, name check | `CaseResult`, `Report`, `STATUSES`, `ACTIONS`, `UserError`, `need`, `checkName` |
 | `paths.ts` | Workspace, secrets and project folders | `VERSION`, `workspace`, `secretsDir`, `projectDir` |
 | `db.ts` | Opens `qa.db`, runs `MIGRATIONS`, transactions | `openDb`, `transaction` |
-| `projects.ts` | Creates, loads and checks `project.yaml` | `addProject`, `loadProject`, `checkProject`, `changeProject`, `removeProject`, `missingRoles` |
+| `projects.ts` | Creates, loads and checks `project.yaml` | `addProject`, `loadProject`, `checkProject`, `changeProject`, `removeProject`, `approveSettings`, `needSettings`, `missingRoles` |
 | `secrets.ts` | Stores test passwords; finds them in text | `getSecrets`, `setSecret`, `removeSecrets`, `containsSecret` |
 | `terminal.ts` | Questions to a person; refuses without a terminal | `requireTerminal`, `ask`, `confirm` |
 | `rules.ts` | Strict `rules.yaml` reader, drafts, differences, rule approval | `parseRules`, `loadRules`, `addDraft`, `diffRules`, `replaceRules`, `ruleApproved`, `approveRule` |
@@ -68,6 +68,7 @@ The examples in `SKILL.md` are tested: they must stay valid drafts, and its comm
 ## Main flows
 
 - **Rules:** `qa draft rules` calls `addDraft`, which can only add. A person runs `qa rules approve`, which saves a hash. If the rule or its module changes, the hash differs and the rule is a draft again.
+- **Settings:** `protectedSettings` in `projects.ts` lists what a person approves per environment. `needSettings` refuses the login, starting a run or case, browser commands and checks. Blocking a case and finishing a run always work.
 - **Knowledge:** file or page, then text, then passages of about 800 characters in the `knowledge_text` table.
 - **Memory:** `saveMemory` rejects stored secrets, missing headings and files over 150 lines. It keeps the old version in `memory_history`.
 - **Verdict:** `judge` keeps only the module's own API calls and applies the status rules. `verdict` gives HOLD unless every case is PASS and there are no gaps. Imported runs keep the verdict in their file.
@@ -91,7 +92,7 @@ The examples in `SKILL.md` are tested: they must stay valid drafts, and its comm
 | Add a table or column | A new entry in `MIGRATIONS` in `db.ts` |
 | Allow another browser command | `COMMANDS` in `browser.ts`. Never one that runs scripts or changes requests |
 | Add a `rules.yaml` key | `Rules` type, `parseRules`, `addDraft` and `diffRules` in `rules.ts` |
-| Add a `project.yaml` key | `Project` type, `checkProject` and `addProject` in `projects.ts`; existing files without the key must still load |
+| Add a `project.yaml` key | `Project` type, `checkProject` and `addProject` in `projects.ts`; existing files without the key must still load. If it affects safety or proof, add it to `protectedSettings` |
 | Add a project setting to the dashboard | `edit` and `saveSettings` in `forms.ts` |
 | Support another agent | `FOLDERS` in `agents.ts` |
 | Add a document type | `TYPES` and `toText` in `knowledge.ts` |

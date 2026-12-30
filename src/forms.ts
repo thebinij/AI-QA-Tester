@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { escapeHtml as e } from "./html.ts";
-import { addProject, changeProject, loadProject, missingRoles, removeProject, type Project } from "./projects.ts";
+import { addProject, changeProject, loadProject, missingRoles, removeProject, settingsApproved, type Project } from "./projects.ts";
 import { need, UserError } from "./types.ts";
 
 type Page = { title: string; body: string };
@@ -29,15 +29,20 @@ export function createProject(db: DatabaseSync, form: URLSearchParams): string {
 }
 
 /** Settings of a project. If its file cannot be read, the page still offers to delete the project. */
-export function settings(name: string, form?: URLSearchParams, message?: string): Page {
+export function settings(db: DatabaseSync, name: string, form?: URLSearchParams, message?: string): Page {
   let project: Project | undefined;
   try { project = loadProject(name); } catch (err) {
     if (!(err instanceof UserError)) throw err;
     message ??= err.message;
   }
-  return { title: `Settings: ${name}`, body: `${HOME}<h1>${e(name)}: settings</h1>${problem(message)}${project ? edit(project, form) : ""}
+  return { title: `Settings: ${name}`, body: `${HOME}<h1>${e(name)}: settings</h1>${problem(message)}${project ? pending(db, project) + edit(project, form) : ""}
 <section><h2>Delete this project</h2><p>It moves to the <code>removed</code> folder of your workspace, with its results and a copy of the database. Its stored test passwords are erased.</p>
 <form method="post" action="/project/${e(name)}/delete">${field("confirm", `Type ${name} to confirm`, "")}<button class="danger">Delete project</button></form></section>` };
+}
+
+function pending(db: DatabaseSync, p: Project): string {
+  const envs = Object.keys(p.environments).filter(env => !settingsApproved(db, p, env));
+  return envs.length ? `<section><h2>Not approved yet</h2><p>Nobody can log in or test on ${e(envs.join(", "))} until you approve these settings. Run in a terminal: <code>qa project approve ${e(p.name)}</code></p></section>` : "";
 }
 
 function edit(p: Project, form?: URLSearchParams): string {

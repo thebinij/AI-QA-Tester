@@ -14,6 +14,11 @@ This file is public. Never write passwords, real data or private project names h
 
 ---
 
+## 2026-12-30: Project settings need approval
+- Changed: address, production mark, login labels, `api_prefix` and `session_api` are approved per environment, with `qa project approve` or while storing a password. Any change cancels the approval.
+- Why: an agent can edit `project.yaml` or call the dashboard. It could have sent the password to another address, or allowed itself to write.
+- Open: projects from alpha 1 need one approval after the upgrade. The questions were not tried in a real terminal.
+
 ## 2026-12-30: Projects in the dashboard, and gaps for new users
 - Changed: the dashboard adds projects, edits their settings and deletes them (`src/forms.ts`). Added `qa project remove` and `qa --version`. `qa setup` prints missing Claude Code permission rules. An upgrade replaces the old background dashboard. A broken `project.yaml` no longer stops the whole dashboard. All tests run on GitHub, on Linux and macOS.
 - Why: the owner wants basic project work in the browser. Passwords and approvals are not possible there, because an agent could call the dashboard's address too. Deleting moves the project to `removed/`, for the same reason.

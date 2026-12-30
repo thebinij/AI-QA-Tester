@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { approveCase, draftCases, loadCases } from "../src/cases.ts";
 import { openDb } from "../src/db.ts";
-import { addProject, loadProject } from "../src/projects.ts";
+import { addProject, approveSettings, loadProject, settingsApproved } from "../src/projects.ts";
 import { loadRules, replaceRules } from "../src/rules.ts";
 import { activeRun, startRun } from "../src/runner.ts";
 import { importRun, listRuns } from "../src/runs.ts";
@@ -32,6 +32,7 @@ const submit = (path: string, form: Record<string, string>) => ask(path, { metho
 
 before(async () => {
   addProject(db, "shop", "uat", "https://shop.example.com", ["admin"]);
+  approveSettings(db, loadProject("shop"), "uat");
   replaceRules("shop", "version: 1\nmodules:\n  orders: {api: [/orders]}\nrules:\n  - {id: ORD-1, module: orders, text: t, source: owner}\n");
   draftCases(loadProject("shop"), loadRules("shop"), "v1", JSON.stringify([{ id: "A", role: "admin", module: "orders", expected: "<b>works</b>", rules: ["ORD-1"], checks: [{ id: "c", what: "Title", equals: "x" }] }]));
   const folder = join(tmp, "old");
@@ -106,6 +107,8 @@ test("dashboard: adds a project and changes its settings", async () => {
   assert.match((await ask("/")).body, /qa secret set blog uat editor/);
 
   const file = join(process.env.AI_QA_HOME!, "projects/blog/project.yaml");
+  approveSettings(db, loadProject("blog"), "uat");
+  assert.doesNotMatch((await ask("/project/blog/")).body, /Not approved yet/);
   writeFileSync(file, `# my note\n${readFileSync(file, "utf8")}`);
   const change = { "url.uat": "https://new.example.com", roles: "admin", username: "User", password: "Password", submit: "Sign in", video: "fail", api_prefix: "/api, /v2", session_api: "", new_env: "production", new_url: "https://example.com" };
   assert.match((await submit("/project/blog/", { ...change, video: "sometimes" })).body, /video must be/);
@@ -114,6 +117,8 @@ test("dashboard: adds a project and changes its settings", async () => {
   assert.deepEqual(loadProject("blog"), { name: "blog", environments: { uat: { url: "https://new.example.com" }, production: { url: "https://example.com", production: true } },
     roles: ["admin"], login: { username: "User", password: "Password", submit: "Sign in" }, api_prefix: ["/api", "/v2"], video: "fail" });
   assert.match(readFileSync(file, "utf8"), /^# my note/);
+  assert.match((await ask("/project/blog/")).body, /Not approved yet[\s\S]*uat, production[\s\S]*qa project approve blog/);
+  assert.equal(settingsApproved(db, loadProject("blog"), "uat"), false);
   assert.match((await ask("/project/blog/")).body, /value="https:\/\/new\.example\.com"/);
   assert.equal((await ask("/project/none/")).status, 404);
 });
@@ -123,6 +128,7 @@ test("dashboard: deletes a project only by name, and keeps a copy", async () => 
   replaceRules("gone", "version: 1\nmodules:\n  orders: {api: [/orders]}\nrules:\n  - {id: ORD-1, module: orders, text: t, source: owner}\n");
   draftCases(loadProject("gone"), loadRules("gone"), "v1", JSON.stringify([{ id: "A", role: "admin", module: "orders", expected: "e", rules: ["ORD-1"], checks: [{ id: "c", what: "Title", equals: "x" }] }]));
   approveCase(db, "gone", "v1", loadCases(loadProject("gone"), loadRules("gone"), "v1")[0]!);
+  approveSettings(db, loadProject("gone"), "uat");
   setSecret("gone", "uat", "admin", "a", "s3cret-pass");
   setSecret("shop", "other", "admin", "a", "s3cret-pass");
   const run = startRun(db, loadProject("gone"), "v1", "uat");

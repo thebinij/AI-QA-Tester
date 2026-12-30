@@ -117,8 +117,8 @@ export function serve(db: DatabaseSync, port: number): Promise<Server> {
         go(to);
       };
       if (path === "/new") { const form = await readForm(req); return again(() => createProject(db, form), "/", message => newProject(form, message)); }
-      if (project && action === "") { const form = await readForm(req); return again(() => saveSettings(db, project, form), `/project/${project}/`, message => settings(project, form, message)); }
-      if (project && action === "delete") { const form = await readForm(req); return again(() => deleteProject(db, project, form), "/", message => settings(project, undefined, message)); }
+      if (project && action === "") { const form = await readForm(req); return again(() => saveSettings(db, project, form), `/project/${project}/`, message => settings(db, project, form, message)); }
+      if (project && action === "delete") { const form = await readForm(req); return again(() => deleteProject(db, project, form), "/", message => settings(db, project, undefined, message)); }
       if (!run || rest !== "stop") return send(404, "Not found.", "text/plain");
       if (run.status === "running") await stopRun(db, activeRun(db, run.project, run.environment));
       return go(`/run/${run.id}/`);
@@ -126,7 +126,7 @@ export function serve(db: DatabaseSync, port: number): Promise<Server> {
     if (req.method !== "GET" && req.method !== "HEAD") return send(405, "Not allowed.", "text/plain");
     if (path === "/") return send(200, projects(db));
     if (path === "/new" || (project && action === "")) {
-      const { title, body } = project ? settings(project) : newProject();
+      const { title, body } = project ? settings(db, project) : newProject();
       return send(200, shell(title, body));
     }
     if (path === "/health") return send(200, JSON.stringify({ pid: process.pid, workspace: workspace(), version: VERSION }), "application/json");
