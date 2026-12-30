@@ -117,5 +117,7 @@ test("browser: command line, with a token refresh allowed", async () => {
   await qa("click", button("Add order"));
   assert.equal(shop.orders.length, count + 1);
   assert.match(await qa("eval", "x"), /Not allowed/);
+  assert.match(await qa("calls"), /^POST 201 \/api\/orders$/m);
   assert.match(await qa("close"), /Closed/);
+  assert.match(await qa("calls"), /No open browser/);
 });

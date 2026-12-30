@@ -8,6 +8,7 @@ import { projectDir, secretsDir } from "./paths.ts";
 import type { Project } from "./projects.ts";
 import { getSecrets } from "./secrets.ts";
 import { need, UserError } from "./types.ts";
+import { isReference } from "./ways.ts";
 
 export type Session = { project: Project; env: string; role: string };
 
@@ -194,6 +195,13 @@ export async function browse(s: Session, command: string, args: string[]): Promi
   await stayInside(s);
   if (!ok) throw new UserError(out);
   return out;
+}
+
+/** A name for an element that still works after the page changes, for example getByRole('button', { name: 'Save' }). */
+export async function lastingName(s: Session, target: string): Promise<string> {
+  if (!isReference(target)) return target;
+  const { ok, out } = await playwright(s, "--raw", "generate-locator", target);
+  return ok && out ? out : target;
 }
 
 export type Call = { line: string; load: boolean };

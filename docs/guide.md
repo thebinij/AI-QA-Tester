@@ -13,7 +13,8 @@ Details for when you need them. To start, the [README](../README.md) is enough.
 | Approve changed settings | `qa project approve shop` |
 | Delete a project | Settings in the dashboard, or `qa project remove shop` |
 | Add a guide or spec (web page, HTML, Markdown, text, PDF, Word) | `qa knowledge add shop <url or file>` |
-| See rules and which are approved | `qa rules show shop` |
+| See the rules | `qa rules show shop`, or "What the agent knows" in the dashboard |
+| See what the agent is told before it works | `qa brief shop orders` |
 | Share or edit rules | `qa rules export shop rules.yaml`, then `qa rules import shop rules.yaml` |
 | Repeat the cases that did not pass | Ask your agent, or `qa run start shop <release> --failed` |
 | Use another port for the dashboard | `qa serve --port 4700` |
@@ -22,7 +23,7 @@ Details for when you need them. To start, the [README](../README.md) is enough.
 
 ## Run tests from the dashboard
 
-"Run tests" appears when a release has approved cases. It starts Claude Code in the background with your own login, so it uses your plan. That agent may only use the `qa` commands for testing, and it stops at the run's time limit. An `ANTHROPIC_API_KEY` is not passed to it. At most 3 can run at once.
+"Run tests" appears when a release has cases that may run. It starts Claude Code in the background with your own login, so it uses your plan. That agent may only use the `qa` commands for testing, and it stops at the run's time limit. An `ANTHROPIC_API_KEY` is not passed to it. At most 3 can run at once.
 
 While a case runs, the page shows what the browser shows, and the last actions. "Stop the run" ends the agent and the run. If the agent ends too early, the page shows its last message and a button to continue. The agent's output is in `agent.log` in the run's folder.
 
@@ -32,17 +33,21 @@ With Codex, opencode or another agent, ask it to run the tests. The live page an
 
 1. Give it your tutorials and guides: `qa knowledge add shop <url or file>`.
 2. Tell your agent: "Explore the project shop". It follows the tutorials in the app, without changing data, and keeps short notes: what the app is for, who does what, and how to use each page.
-3. Read the notes under "What the agent knows" in the dashboard. If something is wrong, tell your agent. It corrects that one note.
+3. Read the notes under "What the agent knows" in the dashboard. Change, add or remove any of them there, or tell your agent. What you say counts more than what the agent finds out, and it may not change it without asking you.
 
 Each note says where it comes from (the app, a document, or you) and when it was last confirmed. After every run, AI-QA lists notes that are old, repeated, or based on a document that has changed, and the agent checks them again. A file holds at most 150 lines, so the agent has to merge or remove notes instead of only adding. Nothing is deleted automatically, and old versions stay in the database.
 
-Notes never decide what is correct. Only rules you approved do.
+Notes never decide what is correct. Only rules do.
+
+**Proven ways.** When a case passes, AI-QA saves its exact steps. Next time the agent repeats them with one command instead of searching again. The program still reads and compares the page itself, so a repeated case fails if the app is wrong. If a step no longer works, the agent goes on from there and the new way replaces the old one. For cases that change data, steps that depend on a position, such as "the third button", are not saved.
+
+**Linked modules.** A note can name another module as `[[orders]]`. The agent then sees it when it works on either module.
 
 | You want to | Command |
 |---|---|
 | See the notes | `qa memory show shop orders`, or the dashboard |
 | See what needs cleaning | `qa memory review shop` |
-| Correct or remove a note yourself | `qa memory fix shop orders "<part of the old note>" "<new note>" --from owner`, `qa memory forget shop orders "<part of the note>"` |
+| Correct or remove a note yourself | `qa memory fix shop orders "<part of the old note>" "<new note>" --from owner`, `qa memory forget shop orders "<part of the note>" --from owner` |
 
 ## Protected settings
 
@@ -56,7 +61,9 @@ Any other agent that can run commands works too. Tell it: *run `qa guide` and fo
 
 ## Rules
 
-`rules.yaml` says what is correct. A rule counts only after a person approves it, and changing it cancels the approval.
+`rules.yaml` says what is correct. Rules need no approval: they grow while you work. Tell your agent "an order needs an email" and it saves a rule.
+
+What you say (`owner`) counts most, then documents and release notes, then what the agent saw (`observed`). A weaker source cannot replace a stronger one. A case that only has `observed` rules passes with low confidence, because the app may have been wrong before too. Rules cannot change during a run, and old versions stay in the database.
 
 ```yaml
 version: 1
@@ -93,7 +100,7 @@ An agent looks at the app with `qa browser`, after the program has logged in:
 
 ## Test runs
 
-The agent writes cases, you approve them, and the program decides the result. You do not need to type these commands yourself: this is what the agent does.
+The agent writes cases and the program decides the result. Cases that only read run at once. You allow those that change data, all with one command. You do not need to type these commands yourself: this is what the agent does.
 
 ```json
 [{"id": "ORD-NEW", "role": "admin", "module": "orders", "action": "create", "rules": ["ORD-1"],
@@ -104,9 +111,10 @@ The agent writes cases, you approve them, and the program decides the result. Yo
 ```
 
     qa draft cases shop v2 cases.json       # the agent
-    qa cases approve shop v2                # you, in a terminal
+    qa cases approve shop v2                # you, in a terminal, because it changes data
     qa run start shop v2
     qa case start shop ORD-NEW
+    qa case repeat shop                     # if it passed before: all steps below at once
     qa case before shop count e7            # the number before the change
     qa browser shop uat admin fill e9 "{{email}}"
     qa browser shop uat admin click e10

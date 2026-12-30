@@ -14,6 +14,19 @@ This file is public. Never write passwords, real data or private project names h
 
 ---
 
+## 2026-12-30: Rules that grow, proven ways, and an editable memory
+- Changed: rules and cases that only read need no approval. `qa brief`, `qa case repeat`, table `ways`, `[[module]]` links, and a dashboard page where each note can be changed. `qa rules approve` only says that it is no longer needed. Its tests were replaced.
+- Why: the owner's decision. The tester must find its own way, learn from the developer's words, and not pay twice for finding the same steps.
+- Kept: approval of the address and login settings, and of cases that change data. A person allows all such cases with one answer.
+- Safety: a weaker source cannot replace a stronger one, rules are frozen during a run, `observed` rules give low confidence, and steps by position are not saved for cases that change data.
+- Tested: a real create repeated with new data, a renamed button, and an app that became wrong (still FAIL).
+
+## 2026-12-30: The login form is found without settings
+- Changed: `openBrowser` uses the labels if they match. Otherwise it takes the visible password field, the text field before it and the login button after it, only on the approved address.
+- Why: the owner's decision, after the first real app had another label. Nobody should have to configure this.
+- Also: `qa browser ... calls` lists the API calls. Without it, an agent could not find the paths of a module.
+- Tested: with labels that match nothing, a search box before the form and a "Show password" button. Also on a real app.
+
 ## 2026-12-30: Memory that is corrected and kept clean
 - Changed: `qa memory add | fix | forget | review` and `qa knowledge show`. `app.md` is now the overview of the whole app. The dashboard has a page with the notes. `qa run finish` lists what to clean up. The background agent may use the memory commands.
 - Why: the owner wants the agent to learn an app from its tutorials, correct itself, and prune, as Hermes Agent does. Taken from there: small facts, a visible limit, an error when full instead of silent deletion, no duplicates. Added for testing: source and date of each fact.
@@ -91,3 +104,10 @@ This file is public. Never write passwords, real data or private project names h
 - Tested: 11 tests pass. The package was built, installed in a clean folder, and its project, knowledge, draft, plan, import and report commands ran.
 - Result: the core works, but it cannot test an app yet, so it is not ready as version 1.
 - Open: password entry and approval in a real terminal, and Word files, were not tried.
+
+## 2026-12-30: Dashboard fixes
+
+- A live refresh kept resetting the chosen release and cases, closed "older runs", and left "Running" in the tab title. `app.js` now carries these over; `server.test.ts` checks it in a real browser.
+- A refused note keeps the typed text, with the reason beside it. "Add something" is now in each module and offers only the kinds that module accepts.
+- "Run tests" is offered only where a run can start: settings approved, a password stored, no active run.
+- Removing a note asks first, saving says "Saved.", long notes are shown in full, and statuses and sources are written in words.

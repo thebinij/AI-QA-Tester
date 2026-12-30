@@ -1,7 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
-import { escapeHtml as e } from "./html.ts";
+import { brief } from "./brief.ts";
+import { count, escapeHtml as e, when } from "./html.ts";
+import { addFact, APP_HEADINGS, fixFact, HEADINGS, listFacts, reviewMemory } from "./memory.ts";
 import { addProject, changeProject, loadProject, missingRoles, removeProject, settingsApproved, type Project } from "./projects.ts";
+import { loadRules } from "./rules.ts";
 import { need, UserError } from "./types.ts";
+import { forgetWay, listWays } from "./ways.ts";
 
 type Page = { title: string; body: string };
 export const HOME = `<p><a href="/">All projects</a></p>`;
@@ -82,4 +86,46 @@ export function saveSettings(db: DatabaseSync, name: string, form: URLSearchPara
 export async function deleteProject(db: DatabaseSync, name: string, form: URLSearchParams) {
   need(text(form, "confirm") === name, `Type ${name} to delete it. Nothing was deleted.`);
   await removeProject(db, name);
+}
+
+/** What the agent is told before it works. Each entry can be changed here, and then counts as the developer's word. */
+export function memoryPage(db: DatabaseSync, name: string, form?: URLSearchParams, message?: string): Page {
+  const project = loadProject(name), rules = loadRules(name), all = listFacts(name), ways = listWays(db, name), review = reviewMemory(project);
+  const modules = ["app", ...new Set([...Object.keys(rules.modules), ...all.map(f => f.module), ...ways.map(w => w.module)].filter(m => m !== "app").sort())];
+  const action = `method="post" action="/project/${e(name)}/memory"`;
+  const pick = (key: string, values: string[]) => values.map(v => `<option${form?.get(key) === v ? " selected" : ""}>${e(v)}</option>`).join("");
+  const source = (from: string) => e(from === "owner" ? "you" : from === "app" || from === "observed" ? "seen in the app" : from);
+  // a refused change keeps its text and shows the reason beside it
+  const refused = message && form?.get("do") === "save" ? all.find(f => f.module === form.get("module") && f.text === form.get("part")) : undefined;
+  const adding = message && form?.get("do") === "add" ? form.get("module") : undefined;
+  const fact = (f: (typeof all)[number]) => `<form class="fact" ${action}>${f === refused ? problem(message) : ""}<input type="hidden" name="module" value="${e(f.module)}"><input type="hidden" name="part" value="${e(f.text)}">
+<label>${e(f.heading)}<textarea name="text" rows="2" required${f === refused ? " autofocus" : ""}>${e(f === refused ? form!.get("text") : f.text)}</textarea><small>${f.from ? `From: ${source(f.from)}, ${e(f.date)}` : ""}</small></label><button name="do" value="save">Save</button><button name="do" value="remove" formnovalidate data-confirm="Remove this note?">Remove</button></form>`;
+  const way = (w: (typeof ways)[number]) => `<details><summary>${e(w.case_id)}: ${e(w.what)} <span class="muted">${w.broken ? "no longer works, the agent will find a new way" : `worked ${count(w.worked, "time")}, last ${when(w.last_worked)}`}</span></summary><ol>${w.steps.map(s => `<li><code>${e(s.join(" "))}</code></li>`).join("")}</ol>
+<form ${action}><input type="hidden" name="module" value="${e(w.module)}"><input type="hidden" name="case" value="${e(w.case_id)}"><button name="do" value="forget" data-confirm="Forget these steps? The agent has to find them again.">Forget these steps</button></form></details>`;
+  const add = (m: string) => `<details${m === adding ? " open" : ""}><summary>Add something</summary><form ${action}>${m === adding ? problem(message) : ""}<input type="hidden" name="module" value="${e(m)}">
+<label>Kind<select name="heading">${pick("heading", m === "app" ? APP_HEADINGS : HEADINGS)}</select></label>
+<label>What the agent should know<textarea name="text" rows="2" required${m === adding ? " autofocus" : ""}>${e(m === adding ? form!.get("text") : "")}</textarea><small>Write [[orders]] to link to the module orders.</small></label><button class="main" name="do" value="add">Add</button></form></details>`;
+  const part = (title: string, items: string[]) => items.length ? `<h3>${title}</h3>${items.join("")}` : "";
+  const one = (m: string) => {
+    const body = part("How it works", all.filter(f => f.module === m).map(fact))
+      + part("What is correct", rules.rules.filter(r => r.module === m).map(r => `<p>${e(r.id)}: ${e(r.text)} <span class="muted">(${source(r.source)})</span></p>`))
+      + part("Proven ways", ways.filter(w => w.module === m).map(way));
+    return `<section><h2>${m === "app" ? "The whole app" : e(m)}</h2>${body || `<p class="muted">Nothing known yet.</p>`}${add(m)}</section>`;
+  };
+  return { title: `${name}: memory`, body: `${HOME}<h1>${e(name)}: what the agent knows</h1>${refused || modules.includes(adding ?? "") ? "" : problem(message)}
+<p>The agent reads this before it works, and adds to it as it learns. Correct anything here, or tell your agent. What you write counts more than what it finds out.</p>
+${modules.map(one).join("")}
+${review.length ? `<section><h2>To clean up or learn next</h2><p>The agent does this after a run, or when you ask it to review its memory.</p><ul>${review.map(r => `<li>${e(r)}</li>`).join("")}</ul></section>` : ""}
+<details><summary>The text the agent gets</summary><pre>${e(brief(db, project, modules.slice(1)))}</pre></details>` };
+}
+
+export function changeMemory(db: DatabaseSync, name: string, form: URLSearchParams) {
+  const project = loadProject(name), module = text(form, "module"), part = form.get("part") ?? "";
+  switch (form.get("do")) {
+    case "add": return need(addFact(db, project, module, text(form, "heading"), text(form, "text"), "owner"), "The agent already knows this.");
+    case "save": return fixFact(db, project, module, part, text(form, "text"), "owner");
+    case "remove": return fixFact(db, project, module, part, undefined, "owner");
+    case "forget": return forgetWay(db, name, module, text(form, "case"));
+    default: throw new UserError("Unknown action.");
+  }
 }

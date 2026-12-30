@@ -5,10 +5,11 @@ import { request, type IncomingHttpHeaders, type Server } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import { approveCase, draftCases, loadCases } from "../src/cases.ts";
 import { openDb } from "../src/db.ts";
-import { addProject, approveSettings, loadProject, settingsApproved } from "../src/projects.ts";
+import { addProject, approveSettings, changeProject, loadProject, settingsApproved } from "../src/projects.ts";
 import { loadRules, replaceRules } from "../src/rules.ts";
 import { activeRun, startRun } from "../src/runner.ts";
 import { importRun, listRuns } from "../src/runs.ts";
@@ -35,7 +36,7 @@ before(async () => {
   addProject(db, "shop", "uat", "https://shop.example.com", ["admin"]);
   approveSettings(db, loadProject("shop"), "uat");
   replaceRules("shop", "version: 1\nmodules:\n  orders: {api: [/orders]}\nrules:\n  - {id: ORD-1, module: orders, text: t, source: owner}\n");
-  draftCases(loadProject("shop"), loadRules("shop"), "v1", JSON.stringify([{ id: "A", role: "admin", module: "orders", expected: "<b>works</b>", rules: ["ORD-1"], checks: [{ id: "c", what: "Title", equals: "x" }] }]));
+  draftCases(loadProject("shop"), loadRules("shop"), "v1", JSON.stringify([{ id: "A", role: "admin", module: "orders", expected: "<b>works</b>", action: "create", rules: ["ORD-1"], checks: [{ id: "c", what: "Title", equals: "x" }] }]));
   const folder = join(tmp, "old");
   mkdirSync(join(folder, "evidence"), { recursive: true });
   writeFileSync(join(folder, "evidence/A.webm"), "0123456789");
@@ -52,7 +53,7 @@ after(() => { server.close(); db.close(); rmSync(tmp, { recursive: true, force: 
 
 test("dashboard: lists projects, what waits for the developer, and results with video", async () => {
   const home = await ask("/");
-  for (const text of ["shop", "qa secret set shop uat admin", "qa rules approve shop", "qa cases approve shop v1", `/run/${done}/`, "0 of 1 passed"]) assert.ok(home.body.includes(text), text);
+  for (const text of ["shop", "qa secret set shop uat admin", "qa cases approve shop v1", `/run/${done}/`, "0 of 1 passed"]) assert.ok(home.body.includes(text), text);
   assert.match((await ask(`/run/${done}/`)).body, /<video controls[^>]*src="evidence\/A\.webm"/);
   const part = await ask(`/run/${done}/evidence/A.webm`, { headers: { range: "bytes=2-4" } });
   assert.deepEqual([part.status, part.body, part.headers["content-range"]], [206, "234", "bytes 2-4/10"]);
@@ -96,6 +97,34 @@ test("dashboard: shows a running run and stops it", async () => {
   assert.match((await ask(path)).body, /Hold/);
 });
 
+test("dashboard: a live refresh keeps what the person chose", async () => {
+  const dir = join(tmp, "view");
+  mkdirSync(join(dir, ".playwright"), { recursive: true });
+  const cli = fileURLToPath(import.meta.resolve("@playwright/cli/playwright-cli.js"));
+  const view = (...args: string[]) => new Promise<string>((ok, fail) => execFile(process.execPath, [cli, "-s=view", ...args], { cwd: dir }, (err, out) => err ? fail(new Error(out)) : ok(out)));
+  addProject(db, "live", "uat", "https://live.example.com", ["admin"]);
+  changeProject(db, "live", p => { p.environments.dev = { url: "https://live.example.com" }; });
+  const project = loadProject("live");
+  for (const env of ["uat", "dev"]) { approveSettings(db, project, env); setSecret("live", env, "admin", "a", "s3cret-pass"); }
+  replaceRules("live", "version: 1\nmodules:\n  orders: {api: [/orders]}\nrules:\n  - {id: ORD-1, module: orders, text: t, source: owner}\n");
+  draftCases(project, loadRules("live"), "v1", JSON.stringify([{ id: "A", role: "admin", module: "orders", expected: "e", rules: ["ORD-1"], checks: [{ id: "c", what: "Title", equals: "x" }] }]));
+  try {
+    await view("open", "--browser=chromium", `http://127.0.0.1:${port}/`);
+    await view("select", "#cases-live", "failed");
+    await view("eval", "() => document.querySelector('#cases-live').focus()");
+    const run = startRun(db, project, "v1", "uat");
+    const seen = `() => new Promise(done => { const end = Date.now() + 8000; const look = () => document.body.innerText.includes("Running now") || Date.now() > end
+      ? done([document.body.innerText.includes("Running now"), document.querySelector("#cases-live").value, document.activeElement.id].join()) : setTimeout(look, 100); look(); })`;
+    assert.match(await view("--raw", "eval", seen), /true,failed,cases-live/);
+    await view("goto", `http://127.0.0.1:${port}/run/${run.row.id}/`);
+    await submit(`/run/${run.row.id}/stop`, {});
+    const title = `() => new Promise(done => { const end = Date.now() + 8000; const look = () => !document.title.startsWith("Running") || Date.now() > end ? done(document.title) : setTimeout(look, 100); look(); })`;
+    assert.match(await view("--raw", "eval", title), /v1 on uat/);
+  } finally {
+    await view("close");
+  }
+});
+
 test("dashboard: adds a project and changes its settings", async () => {
   const form = { name: "blog", url: "https://uat.example.com", env: "uat", roles: "admin, editor" };
   assert.equal((await ask("/new", { method: "POST", headers: { origin: "https://evil.example.com" }, form })).status, 403);
@@ -123,7 +152,26 @@ test("dashboard: adds a project and changes its settings", async () => {
   assert.match((await ask("/project/blog/")).body, /value="https:\/\/new\.example\.com"/);
   assert.equal((await ask("/project/none/")).status, 404);
   addFact(db, loadProject("blog"), "app", "Purpose", "Writers <b>publish</b> posts", "owner");
-  assert.match((await ask("/project/blog/memory")).body, /The whole app[\s\S]*Writers &lt;b&gt;publish/);
+  const memory = "/project/blog/memory";
+  assert.match((await ask(memory)).body, /The whole app[\s\S]*Writers &lt;b&gt;publish/);
+  assert.equal((await ask(memory, { method: "POST", headers: { origin: "https://evil.example.com" }, form: { do: "add" } })).status, 403);
+  const add = { do: "add", module: "app", heading: "Flows", text: "A post is <i>checked</i> first" };
+  assert.equal((await submit(memory, add)).status, 303);
+  assert.match((await submit(memory, add)).body, /already knows this/);
+  assert.match((await submit(memory, { ...add, heading: "Steps" })).body, /Use one of these headings/);
+  // only kinds that are accepted are offered
+  assert.doesNotMatch((await ask(memory)).body, /<option>Steps/);
+  // a refused change keeps what the person typed
+  const long = `A <long> note ${"x".repeat(300)}`;
+  for (const form of [{ ...add, text: long }, { do: "save", module: "app", part: add.text, text: long }] as Record<string, string>[]) {
+    const { status, body } = await submit(memory, form);
+    assert.equal(status, 400);
+    assert.match(body, /role="alert">One fact is at most 300[\s\S]*autofocus>A &lt;long&gt; note x{300}</);
+  }
+  assert.equal((await submit(memory, { do: "save", module: "app", part: add.text, text: "A post is read first" })).status, 303);
+  assert.match((await ask(memory)).body, /A post is read first<\/textarea><small>From: you/);
+  assert.equal((await submit(memory, { do: "remove", module: "app", part: "A post is read first" })).status, 303);
+  assert.doesNotMatch((await ask(memory)).body, /A post is read first|checked/);
 });
 
 test("dashboard: deletes a project only by name, and keeps a copy", async () => {
@@ -170,7 +218,7 @@ if (fs.existsSync(${JSON.stringify(wait)})) setInterval(() => {}, 1000);
   const { PATH, ANTHROPIC_API_KEY } = process.env;
   addProject(db, "auto", "uat", "https://auto.example.com", ["admin"]);
   replaceRules("auto", "version: 1\nmodules:\n  orders: {api: [/orders]}\nrules:\n  - {id: ORD-1, module: orders, text: t, source: owner}\n");
-  draftCases(loadProject("auto"), loadRules("auto"), "v7", JSON.stringify([{ id: "A", role: "admin", module: "orders", expected: "e", rules: ["ORD-1"], checks: [{ id: "c", what: "Title", equals: "x" }] }]));
+  draftCases(loadProject("auto"), loadRules("auto"), "v7", JSON.stringify([{ id: "A", role: "admin", module: "orders", expected: "e", action: "create", rules: ["ORD-1"], checks: [{ id: "c", what: "Title", equals: "x" }] }]));
   const form = { release: "v7", env: "uat", cases: "all" };
   const start = () => submit("/project/auto/run", form);
   try {
@@ -182,6 +230,8 @@ if (fs.existsSync(${JSON.stringify(wait)})) setInterval(() => {}, 1000);
     approveSettings(db, loadProject("auto"), "uat");
     assert.doesNotMatch((await ask("/")).body, /project\/auto\/run/);
     approveCase(db, "auto", "v7", loadCases(loadProject("auto"), loadRules("auto"), "v7")[0]!);
+    assert.doesNotMatch((await ask("/")).body, /project\/auto\/run/, "no password is stored");
+    setSecret("auto", "uat", "admin", "a", "s3cret-pass");
     assert.match((await ask("/")).body, /project\/auto\/run[\s\S]*<option>v7/);
     assert.equal((await ask("/project/auto/run", { method: "POST", headers: { origin: "https://evil.example.com" }, form })).status, 403);
 
@@ -189,12 +239,13 @@ if (fs.existsSync(${JSON.stringify(wait)})) setInterval(() => {}, 1000);
     await until("the agent ended", async () => /agent ended before[\s\S]*I &lt;could&gt; not go on/.test((await ask(path)).body));
     const first = JSON.parse(readFileSync(seen, "utf8"));
     assert.equal(first.key, undefined);
-    assert.match(first.prompt, /release v7[\s\S]*# AI-QA/);
+    assert.match(first.prompt, /release v7[\s\S]*ORD-1 \[orders\][\s\S]*# AI-QA/);
     assert.ok(first.args.includes("--restricted"));
-    assert.deepEqual(first.args.filter((a: string) => a.startsWith("Bash(")), ["browser", "case", "run status", "run finish", "memory", "knowledge show", "knowledge search", "cases show"].map(c => `Bash(qa ${c} *)`));
+    assert.deepEqual(first.args.filter((a: string) => a.startsWith("Bash(")), ["brief", "browser", "case", "run status", "run finish", "memory", "knowledge show", "knowledge search", "cases show"].map(c => `Bash(qa ${c} *)`));
     assert.ok(first.args.indexOf("--disallowedTools") > first.args.indexOf("Bash(qa cases show *)"));
     assert.match((await start()).body, /still running/);
     assert.match((await ask("/")).body, /Running now:[\s\S]*0 of 1 cases done/);
+    assert.doesNotMatch((await ask("/")).body, /project\/auto\/run/, "a run is active");
     assert.equal((await ask(`${path}live.png`)).status, 404);
 
     writeFileSync(wait, "");

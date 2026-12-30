@@ -84,6 +84,21 @@ const MIGRATIONS = [`
     PRIMARY KEY (run, case_id, attempt, check_id),
     FOREIGN KEY (run, case_id, attempt) REFERENCES case_attempts(run, case_id, attempt) ON DELETE CASCADE
   );
+`, `
+  ALTER TABLE case_attempts ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+  CREATE TABLE ways (
+    project TEXT NOT NULL REFERENCES projects(name),
+    module TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    what TEXT NOT NULL,
+    test TEXT NOT NULL,
+    steps TEXT NOT NULL,
+    worked INTEGER NOT NULL,
+    broken INTEGER NOT NULL,
+    last_worked TEXT NOT NULL,
+    PRIMARY KEY (project, module, case_id)
+  );
 `];
 
 export function openDb(file = join(workspace(), "qa.db")): DatabaseSync {

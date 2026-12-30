@@ -1,6 +1,6 @@
 {
   "name": "ai-qa",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "private": true,
   "description": "A QA tester that plugs into the AI agent you already use",
   "license": "MIT",

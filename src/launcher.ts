@@ -7,8 +7,8 @@ import type { Run } from "./runner.ts";
 import { need } from "./types.ts";
 
 const MAX_AGENTS = 3;
-/** All that a background agent may do. It may keep notes about the app. It cannot draft rules or cases, approve, change settings or use other programs. */
-const ALLOWED = ["browser", "case", "run status", "run finish", "memory", "knowledge show", "knowledge search", "cases show"].map(c => `Bash(qa ${c} *)`);
+/** All that a background agent may do. It may keep notes about the app. It cannot change rules or cases, approve, change settings or use other programs. */
+const ALLOWED = ["brief", "browser", "case", "run status", "run finish", "memory", "knowledge show", "knowledge search", "cases show"].map(c => `Bash(qa ${c} *)`);
 // shortcut: known only to this dashboard process. After a restart of the dashboard, Stop still ends the run, and qa then refuses the agent's commands
 const agents = new Map<number, ChildProcess>();
 const logFile = (run: Run["row"]) => join(run.folder, "agent.log");
@@ -21,7 +21,7 @@ export function needAgent() {
 }
 
 /** Starts Claude Code in the background on an active run, with the developer's own login. */
-export function launch(run: Run) {
+export function launch(run: Run, briefing: string) {
   need(!alive(agents.get(run.row.id)), "An agent is already working on this run.");
   const { project, row, plan } = run;
   const prompt = `Continue the active test run of the project ${project.name} on ${row.environment}, release ${row.release_id}.
@@ -29,7 +29,9 @@ Start with: qa run status ${project.name} --env ${row.environment}
 Run every case that is to do, in the order listed, then: qa run finish ${project.name} --env ${row.environment}
 Add --env ${row.environment} to every "qa run" and "qa case" command. Run one plain qa command at a time, without pipes.
 You run in the background. Nobody can answer questions, and only the qa commands for testing work. If a case cannot continue, block it with the reason and go on with the next one.
-End with a short summary. The instructions for qa follow.
+End with a short summary. What is known about the app and the instructions for qa follow.
+
+${briefing}
 
 ${guide()}`;
   // the key would bill an API account instead of using the subscription
