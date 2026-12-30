@@ -35,6 +35,13 @@ export const denyRules = () => ({
   permissions: { deny: [`Read(/${secretsDir()}/**)`, `Edit(/${secretsDir()}/**)`, `Read(/${join(workspace(), "qa.db*")})`, `Edit(/${join(workspace(), "qa.db*")})`] },
 });
 
+/** The rules above that are not in the developer's Claude Code settings yet. */
+export function missingDenyRules() {
+  const file = join(FOLDERS.claude!(), "settings.json");
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  return { file, rules: denyRules().permissions.deny.filter(rule => !text.includes(JSON.stringify(rule))) };
+}
+
 export type Finding = { ok: boolean; what: string; fix?: string };
 
 export async function doctor(): Promise<Finding[]> {
@@ -50,7 +57,7 @@ export async function doctor(): Promise<Finding[]> {
   const dir = mkdtempSync(join(tmpdir(), "ai-qa-doctor-"));
   const problem = await testBrowser(dir);
   rmSync(dir, { recursive: true, force: true });
-  found.push({ ok: !problem, what: "Browser and video", fix: `${problem}\n        Run: qa setup` });
+  found.push({ ok: !problem, what: "Browser and video", fix: `${problem}\n        Run: qa setup${process.platform === "linux" ? "\n        If Linux packages are missing: npx playwright install-deps chromium" : ""}` });
   const agents = findAgents();
   found.push({ ok: agents.length > 0, what: `Coding agent: ${agents.join(", ") || "none found"}`, fix: "Install Claude Code, Codex or opencode, and sign in. Another agent works too: tell it to run \"qa guide\"." });
   for (const agent of agents) {

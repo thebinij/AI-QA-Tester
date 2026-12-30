@@ -1,10 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { parse, stringify } from "yaml";
-import { projectDir } from "./paths.ts";
-import { getSecrets } from "./secrets.ts";
-import { checkName, need } from "./types.ts";
+import { parse, parseDocument, stringify } from "yaml";
+import { closeAllBrowsers } from "./browser.ts";
+import { transaction } from "./db.ts";
+import { projectDir, workspace } from "./paths.ts";
+import { getSecrets, removeSecrets } from "./secrets.ts";
+import { checkName, need, UserError } from "./types.ts";
 
 export type Project = {
   name: string;
@@ -28,11 +30,12 @@ function checkUrl(url: string) {
 }
 
 export function checkProject(p: Project): Project {
+  need(p && typeof p === "object", "project.yaml is empty.");
   checkName("project name", p.name);
   need(p.environments && Object.keys(p.environments).length, "project.yaml: add at least one environment.");
-  for (const [env, { url }] of Object.entries(p.environments)) {
+  for (const [env, settings] of Object.entries(p.environments)) {
     checkName("environment", env);
-    checkUrl(url);
+    checkUrl(settings?.url);
   }
   need(Array.isArray(p.roles) && p.roles.length && p.roles.every(r => ROLE.test(r)), "project.yaml: roles must be lowercase names, for example admin.");
   need(p.login?.username && p.login.password && p.login.submit, "project.yaml: login needs username, password and submit labels.");
@@ -65,9 +68,53 @@ export function addProject(db: DatabaseSync, name: string, env: string, url: str
 export function loadProject(name: string): Project {
   const file = join(projectDir(name), "project.yaml");
   need(existsSync(file), `No project named ${name}. Run: qa project add ${name}`);
-  const project = checkProject(parse(readFileSync(file, "utf8")));
+  let data: Project;
+  try { data = parse(readFileSync(file, "utf8")); } catch (e) { throw new UserError(`project.yaml: ${(e as Error).message}`); }
+  const project = checkProject(data);
   need(project.name === name, `project.yaml: name must be ${name}, the folder name.`);
   return project;
+}
+
+const needNoRun = (db: DatabaseSync, name: string) =>
+  need(!db.prepare("SELECT 1 FROM runs WHERE project = ? AND status = 'running'").get(name), `A run of ${name} is active. Finish or stop it first.`);
+
+/** Changes project.yaml and keeps the comments in it. */
+export function changeProject(db: DatabaseSync, name: string, change: (p: Project) => void) {
+  needNoRun(db, name);
+  const before = loadProject(name);
+  const after = structuredClone(before);
+  change(after);
+  if (!after.session_api?.length && !before.session_api) delete after.session_api;
+  checkProject(after);
+  const file = join(projectDir(name), "project.yaml");
+  const doc = parseDocument(readFileSync(file, "utf8"));
+  const set = (path: string[], was: unknown, now: unknown) => {
+    if (JSON.stringify(was) === JSON.stringify(now)) return;
+    if (was && now && typeof was === "object" && typeof now === "object" && !Array.isArray(now))
+      for (const [key, value] of Object.entries(now)) set([...path, key], (was as Record<string, unknown>)[key], value);
+    else doc.setIn(path, doc.createNode(now));
+  };
+  set([], before, after);
+  writeFileSync(file, doc.toString());
+}
+
+/** Moves a project out of the workspace, with a copy of the database, and forgets it. Its passwords are erased. */
+export async function removeProject(db: DatabaseSync, name: string): Promise<string> {
+  const dir = projectDir(name);
+  need(existsSync(dir) || db.prepare("SELECT 1 FROM projects WHERE name = ?").get(name), `No project named ${name}. See: qa project list`);
+  needNoRun(db, name);
+  await closeAllBrowsers(name);
+  const kept = join(workspace(), "removed", `${name}-${new Date().toISOString().replace(/\D/g, "")}`);
+  mkdirSync(kept, { recursive: true, mode: 0o700 });
+  db.prepare("VACUUM INTO ?").run(join(kept, "qa.db"));
+  transaction(db, () => {
+    needNoRun(db, name);
+    for (const table of ["runs", "approvals", "releases", "memory_history", "knowledge_text"]) db.prepare(`DELETE FROM ${table} WHERE project = ?`).run(name);
+    db.prepare("DELETE FROM projects WHERE name = ?").run(name);
+    if (existsSync(dir)) renameSync(dir, join(kept, "project"));
+  });
+  removeSecrets(name);
+  return kept;
 }
 
 /** Roles without a stored username and password. Names only, never values. */

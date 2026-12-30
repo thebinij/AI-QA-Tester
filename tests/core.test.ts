@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
-import { denyRules, guide, installSkill } from "../src/agents.ts";
+import { denyRules, guide, installSkill, missingDenyRules } from "../src/agents.ts";
 import { draftCases, caseApproved, approveCase, parseCases } from "../src/cases.ts";
 import { compare, readNumber } from "../src/checks.ts";
 import { openDb } from "../src/db.ts";
@@ -308,6 +308,9 @@ test("skill: installs, and its examples are valid", () => {
   const help = spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), "--help"], { encoding: "utf8" }).stdout;
   for (const [, group, action] of skill.matchAll(/`qa ([a-z-]+) ([a-z]+)/g)) assert.match(help, new RegExp(`qa ${group} [^\\n]*\\b${action}\\b`), `${group} ${action}`);
   for (const rule of denyRules().permissions.deny) assert.match(rule, /^(Read|Edit)\(\/\/[^/]/);
+  assert.equal(missingDenyRules().rules.length, 4);
+  writeFileSync(join(tmp, "claude/settings.json"), JSON.stringify(denyRules(), null, 2));
+  assert.equal(missingDenyRules().rules.length, 0);
 });
 
 test("command line: decisions are refused without a terminal", () => {
@@ -315,13 +318,15 @@ test("command line: decisions are refused without a terminal", () => {
   replaceRules(name, RULES);
   draftCases(loadProject(name), loadRules(name), "v1", "[]");
   const qa = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), ...args], { encoding: "utf8", input: "yes\nyes\n" });
-  for (const args of [["rules", "approve", name], ["cases", "approve", name, "v1"], ["rules", "import", name, file("r.yaml", RULES)], ["secret", "set", name, "uat", "admin"]]) {
+  for (const args of [["rules", "approve", name], ["cases", "approve", name, "v1"], ["rules", "import", name, file("r.yaml", RULES)], ["secret", "set", name, "uat", "admin"], ["project", "remove", name]]) {
     const { status, stderr } = qa(...args);
     assert.equal(status, 1);
     assert.match(stderr, /by a person, in a terminal/);
   }
   assert.match(qa("rules", "show", name).stdout, /^DRAFT +ORD-1/);
   assert.equal(qa("project", "check", name).status, 1);
+  assert.match(qa("run", "list", name).stdout, /No runs yet/);
+  assert.match(qa("--version").stdout, /^\d+\.\d+\.\d+/);
   assert.match(qa("--nope").stderr, /See: qa --help/);
   assert.match(qa("constructor").stderr, /Unknown command/);
 });

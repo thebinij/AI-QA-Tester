@@ -17,21 +17,17 @@ npm install -g https://github.com/thebinij/AI-QA-Tester/releases/latest/download
 qa setup
 ```
 
-Run the same two commands to update.
+Run the same two commands to update. Your projects and results stay.
 
 ## Test your app
 
-**1. Add your app.** It asks for the address and a test login.
-
-```sh
-qa project add shop
-```
-
-**2. Open the dashboard:** http://127.0.0.1:4600
+**1. Open the dashboard:** http://127.0.0.1:4600
 
 ```sh
 qa serve
 ```
+
+**2. Add your app** with the button "Add a project". The dashboard then shows the command that stores the test password. Run it in your terminal.
 
 **3. Ask your agent**, in a new session:
 

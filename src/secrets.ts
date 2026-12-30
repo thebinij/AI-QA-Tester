@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { secretsDir } from "./paths.ts";
 import { checkName, need } from "./types.ts";
@@ -21,6 +21,12 @@ export function setSecret(project: string, env: string, role: string, username: 
   writeFileSync(`${path}.tmp`, JSON.stringify(all, null, 2), { mode: 0o600 });
   chmodSync(`${path}.tmp`, 0o600);
   renameSync(`${path}.tmp`, path);
+}
+
+/** Names have no dots, so the first dot ends the project name. */
+export function removeSecrets(project: string) {
+  for (const name of existsSync(secretsDir()) ? readdirSync(secretsDir()) : [])
+    if (name.split(".")[0] === checkName("project name", project)) rmSync(join(secretsDir(), name));
 }
 
 /** True if the text holds a stored password, or a username that is an email address. */

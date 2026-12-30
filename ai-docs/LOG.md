@@ -14,6 +14,11 @@ This file is public. Never write passwords, real data or private project names h
 
 ---
 
+## 2026-12-30: Projects in the dashboard, and gaps for new users
+- Changed: the dashboard adds projects, edits their settings and deletes them (`src/forms.ts`). Added `qa project remove` and `qa --version`. `qa setup` prints missing Claude Code permission rules. An upgrade replaces the old background dashboard. A broken `project.yaml` no longer stops the whole dashboard. All tests run on GitHub, on Linux and macOS.
+- Why: the owner wants basic project work in the browser. Passwords and approvals are not possible there, because an agent could call the dashboard's address too. Deleting moves the project to `removed/`, for the same reason.
+- Open: restoring a deleted project is manual.
+
 ## 2026-12-30: Easy install for other developers
 - Changed: added `qa setup`, a release workflow, `docs/guide.md` and `CONTRIBUTING.md`. The README is now only install and first test. `qa project add` asks for the test login. `prepare` became `prepack`, so installing the package runs no script.
 - Why: new users should not need the source code. The package comes from GitHub Releases, because that needs no npm account.
@@ -24,6 +29,10 @@ This file is public. Never write passwords, real data or private project names h
 - Why: plain pages from Node's own HTTP server instead of React and Fastify: three screens need no build and no new dependency. Approving stays in the terminal, because an agent could call the dashboard's address too. The dashboard shows the command instead.
 - Tested: a run was watched live in a browser and stopped from it. Requests with a foreign Host or Origin, and files outside a run, are refused.
 - Open: Codex and opencode were not tried. Codex may ask for permission, because `qa` writes outside the project folder and uses the network. Replays are not built.
+
+## 2026-12-30: One bad cases file no longer hides the rest
+- Changed: `waiting` in `src/todo.ts` reports an unreadable `cases.json` as one item and goes on. Before, the dashboard showed only the error for that project.
+- Tested: a new test in `tests/server.test.ts` failed before the fix. It covers an object, broken JSON and an empty case.
 
 ## 2026-12-30: Agent skill, `qa install-skill` and `qa doctor`
 - Changed: added `src/skill/SKILL.md`, `src/agents.ts` and the two commands. The build copies the skill to `dist/`.

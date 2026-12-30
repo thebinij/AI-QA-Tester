@@ -3,19 +3,20 @@ import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileS
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { createProject, deleteProject, HOME, newProject, saveSettings, settings } from "./forms.ts";
 import { escapeHtml as e, page, tag, when } from "./html.ts";
-import { workspace } from "./paths.ts";
+import { VERSION, workspace } from "./paths.ts";
 import { loadProject } from "./projects.ts";
 import { activeRun, status, stopRun } from "./runner.ts";
 import { listRuns, summaryOf } from "./runs.ts";
 import { waiting } from "./todo.ts";
-import { UserError } from "./types.ts";
+import { need, UserError } from "./types.ts";
 
 const MEDIA: Record<string, string> = { ".webm": "video/webm", ".mp4": "video/mp4", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg" };
 const RECENT = 10;
 
 /** Refreshes a page marked data-live every 2 seconds, and only if it changed. */
-const SCRIPT = `addEventListener("submit", ev => { if (!confirm("Stop this run? Cases that did not run are listed as not run.")) ev.preventDefault(); });
+const SCRIPT = `addEventListener("submit", ev => { const q = ev.target.dataset.confirm; if (q && !confirm(q)) ev.preventDefault(); });
 setInterval(async () => {
   if (!document.querySelector("[data-live]") || document.hidden) return;
   try {
@@ -26,7 +27,6 @@ setInterval(async () => {
   } catch {} // the server was stopped: keep showing the last state
 }, 2000);`;
 const shell = (title: string, body: string) => page(title, body, `<script src="/app.js" defer></script>`);
-const HOME = `<p><a href="/">All projects</a></p>`;
 
 function projects(db: DatabaseSync): string {
   const names = db.prepare("SELECT name FROM projects ORDER BY name").all().map(r => r.name as string);
@@ -44,12 +44,13 @@ function projects(db: DatabaseSync): string {
     const count = db.prepare("SELECT count(*) AS total, count(*) FILTER (WHERE status = 'PASS') AS passed FROM case_results WHERE run = ?");
     const passed = (id: number) => { const n = count.get(id)!; return `${n.passed} of ${n.total} passed`; };
     const table = (rows: typeof done) => `<table>${rows.map(r => `<tr><td><a href="/run/${r.id}/">${e(r.release_id)}</a></td><td>${e(r.environment)}</td><td>${tag(r.verdict)}</td><td>${passed(r.id)}</td><td class="muted">${when(r.finished_at)}</td></tr>`).join("")}</table>`;
-    return `<section><h2 style="margin-top:0">${e(name)}</h2>${todo}
+    return `<section><div class="row"><h2>${e(name)}</h2><a href="/project/${e(name)}/">Settings</a></div>${todo}
 ${running.map(r => `<p>Running now: <a href="/run/${r.id}/">${e(r.release_id)} on ${e(r.environment)}</a></p>`).join("")}
 ${done.length ? table(done.slice(0, RECENT)) : `<p class="muted">No finished runs yet. Tell your agent: test this release for ${e(name)}</p>`}
 ${done.length > RECENT ? `<details><summary>${done.length - RECENT} older runs</summary>${table(done.slice(RECENT))}</details>` : ""}</section>`;
   };
-  return shell("AI-QA", `<div data-live></div><h1>AI-QA</h1>${names.map(one).join("") || "<p>No projects yet. Create one: <code>qa project add &lt;name&gt;</code></p>"}`);
+  return shell("AI-QA", `<div data-live></div><div class="row"><h1>AI-QA</h1><a class="button main" href="/new">Add a project</a></div>${names.map(one).join("") || "<p>No projects yet.</p>"}
+<p class="muted">Version ${e(VERSION)}. Your data is in ${e(workspace())}</p>`);
 }
 
 function liveRun(db: DatabaseSync, id: number, project: string, env: string): string {
@@ -59,7 +60,7 @@ function liveRun(db: DatabaseSync, id: number, project: string, env: string): st
   const row = (c: (typeof cases)[number]) => `<article><h3>${e(c.id)} ${c.id === open ? `<span class="tag">Running, ${actions} actions</span>` : c.status === "to do" ? `<span class="muted">To do</span>` : tag(c.status)}</h3>
 <p>${e(c.expected)}</p>${c.reason ? `<p class="muted">${e(c.reason)}</p>` : ""}<ul>${c.checks.map(k => `<li>${e(k.what)}: ${mark(k.matched)}</li>`).join("")}</ul></article>`;
   return shell(`Running: ${project}`, `<div data-live></div>${HOME}<h1>${e(project)} on ${e(env)}: running</h1><p>${finished} of ${cases.length} cases done</p>
-<form method="post" action="/run/${id}/stop"><button>Stop the run</button></form>${cases.map(row).join("")}`);
+<form method="post" action="/run/${id}/stop" data-confirm="Stop this run? Cases that did not run are listed as not run."><button class="danger">Stop the run</button></form>${cases.map(row).join("")}`);
 }
 
 /** Sends a video or image from the run's folder. Video needs ranges to seek. */
@@ -81,7 +82,13 @@ function media(req: IncomingMessage, res: ServerResponse, folder: string, path: 
   return true;
 }
 
-/** The dashboard. It shows and stops runs. Approving stays in the terminal, because an agent could call this address too. */
+async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
+  let body = "";
+  for await (const chunk of req.setEncoding("utf8")) need((body += chunk).length < 100_000, "The form is too long.");
+  return new URLSearchParams(body);
+}
+
+/** The dashboard. Approving and storing passwords stay in the terminal, because an agent could call this address too. */
 export function serve(db: DatabaseSync, port: number): Promise<Server> {
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const send = (code: number, body: string, type = "text/html") => res.writeHead(code, { "content-type": `${type}; charset=utf-8` }).end(req.method === "HEAD" ? undefined : body);
@@ -95,16 +102,34 @@ export function serve(db: DatabaseSync, port: number): Promise<Server> {
     const path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
     const [, id, rest] = /^\/run\/(\d+)\/(.*)$/.exec(path) ?? [];
     const run = id && db.prepare("SELECT id, project, environment, status, folder FROM runs WHERE id = ?").get(Number(id)) as { id: number; project: string; environment: string; status: string; folder: string } | undefined;
+    const [, name, action] = /^\/project\/([^/]+)\/(.*)$/.exec(path) ?? [];
+    const project = name && db.prepare("SELECT 1 FROM projects WHERE name = ?").get(name) ? name : undefined;
 
     if (req.method === "POST") {
       if (!hosts.some(h => req.headers.origin === `http://${h}`)) return send(403, "Wrong origin.", "text/plain");
+      const go = (to: string) => void res.writeHead(303, { location: to }).end();
+      const again = async (work: () => unknown, to: string, form: (message: string) => { title: string; body: string }) => {
+        try { await work(); } catch (err) {
+          if (!(err instanceof UserError)) throw err;
+          const { title, body } = form(err.message);
+          return send(400, shell(title, body));
+        }
+        go(to);
+      };
+      if (path === "/new") { const form = await readForm(req); return again(() => createProject(db, form), "/", message => newProject(form, message)); }
+      if (project && action === "") { const form = await readForm(req); return again(() => saveSettings(db, project, form), `/project/${project}/`, message => settings(project, form, message)); }
+      if (project && action === "delete") { const form = await readForm(req); return again(() => deleteProject(db, project, form), "/", message => settings(project, undefined, message)); }
       if (!run || rest !== "stop") return send(404, "Not found.", "text/plain");
       if (run.status === "running") await stopRun(db, activeRun(db, run.project, run.environment));
-      return void res.writeHead(303, { location: `/run/${run.id}/` }).end();
+      return go(`/run/${run.id}/`);
     }
     if (req.method !== "GET" && req.method !== "HEAD") return send(405, "Not allowed.", "text/plain");
     if (path === "/") return send(200, projects(db));
-    if (path === "/health") return send(200, JSON.stringify({ pid: process.pid, workspace: workspace() }), "application/json");
+    if (path === "/new" || (project && action === "")) {
+      const { title, body } = project ? settings(project) : newProject();
+      return send(200, shell(title, body));
+    }
+    if (path === "/health") return send(200, JSON.stringify({ pid: process.pid, workspace: workspace(), version: VERSION }), "application/json");
     if (path === "/app.js") return send(200, SCRIPT, "text/javascript");
     if (run && rest === "") return send(200, run.status === "running" ? liveRun(db, run.id, run.project, run.environment) : summaryOf(db, run.id).replace("<main>", `<main>${HOME}`));
     if (run && rest && media(req, res, run.folder, rest)) return;
@@ -128,21 +153,26 @@ const stateFile = () => join(workspace(), "dashboard.json");
 const address = (port: number) => `http://127.0.0.1:${port}`;
 
 /** The background dashboard of this workspace, if it answers. A leftover file or another program does not count. */
-async function running(): Promise<{ pid: number; port: number } | undefined> {
+export async function running(): Promise<{ pid: number; port: number; version?: string } | undefined> {
   if (!existsSync(stateFile())) return undefined;
   const { pid, port } = JSON.parse(readFileSync(stateFile(), "utf8"));
   try {
-    const health = await (await fetch(`${address(port)}/health`, { signal: AbortSignal.timeout(2000) })).json() as { pid: number; workspace: string };
-    return health.pid === pid && health.workspace === workspace() ? { pid, port } : undefined;
+    const health = await (await fetch(`${address(port)}/health`, { signal: AbortSignal.timeout(2000) })).json() as { pid: number; workspace: string; version?: string };
+    return health.pid === pid && health.workspace === workspace() ? { pid, port, version: health.version } : undefined;
   } catch {
     return undefined;
   }
 }
 
-/** Starts the dashboard in the background, or finds the one already running. */
+/** Starts the dashboard in the background, or finds the one already running. One from another version is replaced, on its port. */
 export async function startBackground(cli: string, port: number): Promise<{ url: string; started: boolean }> {
   const found = await running();
-  if (found) return { url: address(found.port), started: false };
+  if (found?.version === VERSION) return { url: address(found.port), started: false };
+  if (found) {
+    process.kill(found.pid);
+    for (const end = Date.now() + 5000; Date.now() < end && await running();) await new Promise(done => setTimeout(done, 50));
+    port = found.port;
+  }
   mkdirSync(workspace(), { recursive: true, mode: 0o700 });
   const logFile = join(workspace(), "dashboard.log");
   const log = openSync(logFile, "w", 0o600);

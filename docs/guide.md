@@ -8,18 +8,20 @@ Details for when you need them. To start, the [README](../README.md) is enough.
 |---|---|
 | See what is waiting for you | `qa project check shop`, or the dashboard |
 | Change a test password | `qa secret set shop uat admin` |
-| Correct the login labels or API address | Edit `~/ai-qa/projects/shop/project.yaml` |
+| Correct the address, login labels, API paths or videos | Settings in the dashboard, or edit `~/ai-qa/projects/shop/project.yaml` |
+| Add a project without the dashboard | `qa project add shop` |
+| Delete a project | Settings in the dashboard, or `qa project remove shop` |
 | Add a guide or spec (web page, HTML, Markdown, text, PDF, Word) | `qa knowledge add shop <url or file>` |
 | See rules and which are approved | `qa rules show shop` |
 | Share or edit rules | `qa rules export shop rules.yaml`, then `qa rules import shop rules.yaml` |
 | Repeat the cases that did not pass | Ask your agent, or `qa run start shop <release> --failed` |
 | Use another port for the dashboard | `qa serve --port 4700` |
 | Stop the dashboard | `qa serve stop` |
-| See every command | `qa --help` |
+| See every command, or the version | `qa --help`, `qa --version` |
 
 ## Agents
 
-`qa setup` teaches Claude Code, Codex and opencode if it finds them. To do it for one: `qa install-skill claude`. For Claude Code it also prints permission rules that keep the agent away from passwords and approvals. Adding them to your Claude Code settings is recommended.
+`qa setup` teaches Claude Code, Codex and opencode if it finds them. To do it for one: `qa install-skill claude`. For Claude Code, both also print permission rules that keep the agent away from passwords and approvals. Adding them to your Claude Code settings is recommended.
 
 Any other agent that can run commands works too. Tell it: *run `qa guide` and follow it*.
 
@@ -94,6 +96,7 @@ The agent writes cases, you approve them, and the program decides the result. Yo
 ## Where your data lives
 
 - `~/ai-qa/`: projects, reports and the `qa.db` database. Set `AI_QA_HOME` to change it.
+- `~/ai-qa/removed/`: deleted projects, each with a copy of the database from that moment. Delete these folders yourself when you no longer need them.
 - `~/.config/ai-qa/secrets/`: test account passwords, readable only by your user but not encrypted. Use test accounts only.
 
 Text the agent reads goes to its AI provider. Do not add documents that may not leave your company.

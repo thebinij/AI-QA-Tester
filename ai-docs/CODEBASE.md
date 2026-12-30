@@ -16,7 +16,7 @@ tests/               tests, run with npm test
   server.test.ts     the dashboard
   shop.ts            small local web app for the browser tests
 docs/guide.md        details for users; the README stays short
-.github/workflows/   release.yml builds the package for a version tag
+.github/workflows/   test.yml runs all tests; release.yml builds the package for a version tag
 dist/                build output, ignored by Git; the installed qa command runs it
 ai-docs/             this map and the change log
 tsconfig.json        type check for src and tests
@@ -31,10 +31,10 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 |---|---|---|
 | `cli.ts` | Reads the command line, calls the other files, prints. Holds the help text and the `COMMANDS` table | none |
 | `types.ts` | Shared types, statuses, write actions, user errors, name check | `CaseResult`, `Report`, `STATUSES`, `ACTIONS`, `UserError`, `need`, `checkName` |
-| `paths.ts` | Workspace, secrets and project folders | `workspace`, `secretsDir`, `projectDir` |
+| `paths.ts` | Workspace, secrets and project folders | `VERSION`, `workspace`, `secretsDir`, `projectDir` |
 | `db.ts` | Opens `qa.db`, runs `MIGRATIONS`, transactions | `openDb`, `transaction` |
-| `projects.ts` | Creates, loads and checks `project.yaml` | `addProject`, `loadProject`, `checkProject`, `missingRoles` |
-| `secrets.ts` | Stores test passwords; finds them in text | `getSecrets`, `setSecret`, `containsSecret` |
+| `projects.ts` | Creates, loads and checks `project.yaml` | `addProject`, `loadProject`, `checkProject`, `changeProject`, `removeProject`, `missingRoles` |
+| `secrets.ts` | Stores test passwords; finds them in text | `getSecrets`, `setSecret`, `removeSecrets`, `containsSecret` |
 | `terminal.ts` | Questions to a person; refuses without a terminal | `requireTerminal`, `ask`, `confirm` |
 | `rules.ts` | Strict `rules.yaml` reader, drafts, differences, rule approval | `parseRules`, `loadRules`, `addDraft`, `diffRules`, `replaceRules`, `ruleApproved`, `approveRule` |
 | `approvals.ts` | Saves and compares hashes of approved content, for any kind of item | `approve`, `isApproved` |
@@ -42,15 +42,16 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 | `memory.ts` | Checks, saves and loads module notes | `saveMemory`, `readMemory`, `HEADINGS` |
 | `releases.ts` | Recognises a release note by its text; finds earlier runs | `fingerprint`, `linkRelease`, `earlierRuns` |
 | `plan.ts` | Creates the one plan per release note | `makePlan` |
-| `agents.ts` | Installs the skill for each agent, recommends permission rules, checks the computer | `installSkill`, `findAgents`, `guide`, `denyRules`, `doctor` |
-| `browser.ts` | Logs in, blocks writes, runs the allowed browser commands. Logs API calls, reads elements, records video | `openBrowser`, `browse`, `closeBrowser`, `startCase`, `caseCalls`, `endCase`, `readElement`, `testBrowser`, `installBrowser`, `Session` |
+| `agents.ts` | Installs the skill for each agent, recommends permission rules, checks the computer | `installSkill`, `findAgents`, `guide`, `denyRules`, `missingDenyRules`, `doctor` |
+| `browser.ts` | Logs in, blocks writes, runs the allowed browser commands. Logs API calls, reads elements, records video | `openBrowser`, `browse`, `closeBrowser`, `closeAllBrowsers`, `startCase`, `caseCalls`, `endCase`, `readElement`, `testBrowser`, `installBrowser`, `Session` |
 | `cases.ts` | Reads, drafts and approves `releases/<release>/cases.json`; test data | `parseCases`, `loadCases`, `draftCases`, `approveCase`, `caseApproved`, `testData`, `fillIn` |
 | `checks.ts` | Compares page text with a check. No browser, no database | `Check`, `compare`, `readNumber` |
 | `runner.ts` | The life of a run and its cases | `startRun`, `activeRun`, `startCase`, `act`, `readBefore`, `checkCase`, `endCase`, `finishRun`, `stopRun`, `status` |
 | `judge.ts` | Decides status, confidence and verdict from API calls | `judge`, `verdict`, `relevantCalls`, `pathPattern` |
 | `validate.ts` | Checks a run before and after | `validateRequest`, `validateResult` |
 | `runs.ts` | Saves, imports, lists and loads runs; the summary compared with the run before | `summaryOf`, `saveRun`, `importRun`, `listRuns`, `loadRun`, `writeSummary` |
-| `server.ts` | The dashboard: pages, media, Stop, and running in the background | `serve`, `startBackground`, `stopBackground` |
+| `server.ts` | The dashboard: pages, media, Stop, and running in the background | `serve`, `running`, `startBackground`, `stopBackground` |
+| `forms.ts` | The dashboard's pages to add, change and delete a project | `newProject`, `settings`, `createProject`, `saveSettings`, `deleteProject` |
 | `todo.ts` | What is waiting for the developer, with the command | `waiting` |
 | `report.ts` | Builds the summary page, removes old videos | `render`, `changes`, `prunePassed`, `dropOldVideos` |
 | `html.ts` | Visible text from HTML; escaping; the shared page style | `textItems`, `escapeHtml`, `page`, `tag`, `when` |
@@ -71,7 +72,8 @@ The examples in `SKILL.md` are tested: they must stay valid drafts, and its comm
 - **Memory:** `saveMemory` rejects stored secrets, missing headings and files over 150 lines. It keeps the old version in `memory_history`.
 - **Verdict:** `judge` keeps only the module's own API calls and applies the status rules. `verdict` gives HOLD unless every case is PASS and there are no gaps. Imported runs keep the verdict in their file.
 - **Run:** `startRun` copies the cases into `runs.plan`, so later edits of the file do not matter. `startCase` checks approvals, opens video and allows writes only if the case has an `action`. `checkCase` reads the page itself. `endCase` builds the status from the checks and calls `judge`. `finishRun` runs `validateResult` and writes the summary.
-- **Dashboard:** `serve` builds each page on the server. `/app.js` fetches the page again every 2 seconds while it is marked `data-live`. A finished run shows the same page as `summary.html`. `dashboard.json` in the workspace holds the process ID and port of the background dashboard.
+- **Dashboard:** `serve` builds each page on the server. `/app.js` fetches the page again every 2 seconds while it is marked `data-live`. A finished run shows the same page as `summary.html`. `dashboard.json` in the workspace holds the process ID and port of the background dashboard. `qa serve` and `qa setup` replace one from another version.
+- **Delete a project:** `removeProject` copies the database and moves the folder to `removed/`, then deletes the rows and passwords. The dashboard can call it because it can be undone. Approvals and passwords stay in the terminal.
 - **Report:** `qa report` loads a run from the database and writes `summary.html` in the run's folder.
 
 - **Browser:** `openBrowser` writes a config file with the password (mode 600, deleted after login), logs in, then blocks writes for the whole browser context. `browse` checks the command against `COMMANDS`, and the page's address before and after it. Page snapshots go to `<project>/.browser/<session>/`, deleted on close.
@@ -90,6 +92,7 @@ The examples in `SKILL.md` are tested: they must stay valid drafts, and its comm
 | Allow another browser command | `COMMANDS` in `browser.ts`. Never one that runs scripts or changes requests |
 | Add a `rules.yaml` key | `Rules` type, `parseRules`, `addDraft` and `diffRules` in `rules.ts` |
 | Add a `project.yaml` key | `Project` type, `checkProject` and `addProject` in `projects.ts`; existing files without the key must still load |
+| Add a project setting to the dashboard | `edit` and `saveSettings` in `forms.ts` |
 | Support another agent | `FOLDERS` in `agents.ts` |
 | Add a document type | `TYPES` and `toText` in `knowledge.ts` |
 | Change a verdict rule | `judge.ts`, with a test |

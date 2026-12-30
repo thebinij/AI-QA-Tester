@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request, type IncomingHttpHeaders, type Server } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,6 +12,8 @@ import { addProject, loadProject } from "../src/projects.ts";
 import { loadRules, replaceRules } from "../src/rules.ts";
 import { activeRun, startRun } from "../src/runner.ts";
 import { importRun, listRuns } from "../src/runs.ts";
+import { VERSION } from "../src/paths.ts";
+import { getSecrets, setSecret } from "../src/secrets.ts";
 import { serve } from "../src/server.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "ai-qa-server-"));
@@ -21,11 +23,12 @@ const db = openDb();
 let server: Server, port: number, done: number;
 
 type Answer = { status: number; headers: IncomingHttpHeaders; body: string };
-const ask = (path: string, options: { method?: string; headers?: Record<string, string> } = {}) => new Promise<Answer>((ok, fail) =>
+const ask = (path: string, options: { method?: string; headers?: Record<string, string>; form?: Record<string, string> } = {}) => new Promise<Answer>((ok, fail) =>
   request({ host: "127.0.0.1", port, path, ...options }, res => {
     let body = "";
     res.setEncoding("latin1").on("data", d => body += d).on("end", () => ok({ status: res.statusCode!, headers: res.headers, body }));
-  }).on("error", fail).end());
+  }).on("error", fail).end(options.form && new URLSearchParams(options.form).toString()));
+const submit = (path: string, form: Record<string, string>) => ask(path, { method: "POST", headers: { origin: `http://127.0.0.1:${port}` }, form });
 
 before(async () => {
   addProject(db, "shop", "uat", "https://shop.example.com", ["admin"]);
@@ -55,6 +58,18 @@ test("dashboard: lists projects, what waits for the developer, and results with 
   assert.equal((await ask(`/run/${done}/evidence/A.webm`, { headers: { range: "bytes=20-" } })).status, 416);
 });
 
+test("dashboard: one bad cases file does not hide the rest", async () => {
+  const folder = join(process.env.AI_QA_HOME!, "projects/shop/releases/old");
+  mkdirSync(folder, { recursive: true });
+  for (const bad of ['{"cases": []}', "not json", "[null]"]) {
+    writeFileSync(join(folder, "cases.json"), bad);
+    const home = await ask("/");
+    assert.equal(home.status, 200, bad);
+    for (const text of ["releases/old/cases.json", "qa secret set shop uat admin", "qa cases approve shop v1"]) assert.ok(home.body.includes(text), `${bad}: ${text}`);
+  }
+  rmSync(folder, { recursive: true });
+});
+
 test("dashboard: serves nothing outside a run, and refuses other websites", async () => {
   for (const path of ["results.json", "evidence/link.png", "..%2f..%2foutside.png", "%2e%2e/outside.png"]) assert.equal((await ask(`/run/${done}/${path}`)).status, 404, path);
   assert.equal((await ask("/run/999/")).status, 404);
@@ -77,6 +92,74 @@ test("dashboard: shows a running run and stops it", async () => {
   assert.equal((await ask(`${path}stop`, { method: "POST", headers: { origin: `http://127.0.0.1:${port}` } })).status, 303);
   assert.throws(() => activeRun(db, "shop"), /No run is active/);
   assert.match((await ask(path)).body, /Hold/);
+});
+
+test("dashboard: adds a project and changes its settings", async () => {
+  const form = { name: "blog", url: "https://uat.example.com", env: "uat", roles: "admin, editor" };
+  assert.equal((await ask("/new", { method: "POST", headers: { origin: "https://evil.example.com" }, form })).status, 403);
+  const wrong = await submit("/new", { ...form, url: "http://<b>.example.com" });
+  assert.equal(wrong.status, 400);
+  assert.match(wrong.body, /URL must start with https[\s\S]*value="blog"[\s\S]*value="http:\/\/&lt;b&gt;/);
+  assert.match((await submit("/new", { ...form, name: "../evil" })).body, /Invalid project name/);
+  assert.equal((await submit("/new", form)).status, 303);
+  assert.match((await submit("/new", form)).body, /already exists/);
+  assert.match((await ask("/")).body, /qa secret set blog uat editor/);
+
+  const file = join(process.env.AI_QA_HOME!, "projects/blog/project.yaml");
+  writeFileSync(file, `# my note\n${readFileSync(file, "utf8")}`);
+  const change = { "url.uat": "https://new.example.com", roles: "admin", username: "User", password: "Password", submit: "Sign in", video: "fail", api_prefix: "/api, /v2", session_api: "", new_env: "production", new_url: "https://example.com" };
+  assert.match((await submit("/project/blog/", { ...change, video: "sometimes" })).body, /video must be/);
+  assert.equal(loadProject("blog").video, "all");
+  assert.equal((await submit("/project/blog/", change)).status, 303);
+  assert.deepEqual(loadProject("blog"), { name: "blog", environments: { uat: { url: "https://new.example.com" }, production: { url: "https://example.com", production: true } },
+    roles: ["admin"], login: { username: "User", password: "Password", submit: "Sign in" }, api_prefix: ["/api", "/v2"], video: "fail" });
+  assert.match(readFileSync(file, "utf8"), /^# my note/);
+  assert.match((await ask("/project/blog/")).body, /value="https:\/\/new\.example\.com"/);
+  assert.equal((await ask("/project/none/")).status, 404);
+});
+
+test("dashboard: deletes a project only by name, and keeps a copy", async () => {
+  addProject(db, "gone", "uat", "https://gone.example.com", ["admin"]);
+  replaceRules("gone", "version: 1\nmodules:\n  orders: {api: [/orders]}\nrules:\n  - {id: ORD-1, module: orders, text: t, source: owner}\n");
+  draftCases(loadProject("gone"), loadRules("gone"), "v1", JSON.stringify([{ id: "A", role: "admin", module: "orders", expected: "e", rules: ["ORD-1"], checks: [{ id: "c", what: "Title", equals: "x" }] }]));
+  approveCase(db, "gone", "v1", loadCases(loadProject("gone"), loadRules("gone"), "v1")[0]!);
+  setSecret("gone", "uat", "admin", "a", "s3cret-pass");
+  setSecret("shop", "other", "admin", "a", "s3cret-pass");
+  const run = startRun(db, loadProject("gone"), "v1", "uat");
+  assert.match((await submit("/project/gone/delete", { confirm: "gone" })).body, /run of gone is active/);
+  assert.match((await submit("/project/gone/", {})).body, /run of gone is active/);
+  await submit(`/run/${run.row.id}/stop`, {});
+  assert.match((await submit("/project/gone/delete", { confirm: "shop" })).body, /Nothing was deleted/);
+  // a broken file must not get in the way
+  writeFileSync(join(process.env.AI_QA_HOME!, "projects/gone/project.yaml"), "a: [");
+  assert.match((await ask("/")).body, /project\.yaml: [\s\S]*\/project\/shop\//);
+  assert.equal((await submit("/project/gone/delete", { confirm: "gone" })).status, 303);
+  assert.doesNotMatch((await ask("/")).body, /project\/gone/);
+  assert.deepEqual([getSecrets("gone", "uat"), Object.keys(getSecrets("shop", "other"))], [{}, ["admin"]]);
+  const [kept] = readdirSync(join(process.env.AI_QA_HOME!, "removed"));
+  assert.ok(existsSync(join(process.env.AI_QA_HOME!, "removed", kept!, "project/rules.yaml")));
+  const copy = openDb(join(process.env.AI_QA_HOME!, "removed", kept!, "qa.db"));
+  assert.equal(listRuns(copy, "gone").length, 1);
+  copy.close();
+  addProject(db, "gone", "uat", "https://gone.example.com", ["admin"]);
+  assert.equal(listRuns(db, "gone").length, 0);
+  assert.equal(listRuns(db, "shop").length, 2);
+});
+
+test("command line: a dashboard of an older version is replaced", async () => {
+  const home = join(tmp, "upgrade");
+  mkdirSync(home);
+  const old = spawn(process.execPath, ["-e", `const s = require("http").createServer((q, r) => r.end(JSON.stringify({ pid: process.pid, workspace: ${JSON.stringify(home)} }))).listen(0, "127.0.0.1", () => console.log(s.address().port))`], { stdio: ["ignore", "pipe", "inherit"] });
+  const usedPort = Number(await new Promise(ok => old.stdout.once("data", d => ok(String(d)))));
+  writeFileSync(join(home, "dashboard.json"), JSON.stringify({ pid: old.pid, port: usedPort }));
+  const qa = (...args: string[]) => new Promise<string>(ok => execFile(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), ...args], { env: { ...process.env, AI_QA_HOME: home } }, (_, out, err) => ok(out + err)));
+  try {
+    assert.match(await qa("serve"), new RegExp(`:${usedPort}\\nIt runs in the background`));
+    assert.equal((await (await fetch(`http://127.0.0.1:${usedPort}/health`)).json() as { version: string }).version, VERSION);
+  } finally {
+    old.kill();
+    assert.match(await qa("serve", "stop"), /stopped/);
+  }
 });
 
 test("command line: the dashboard runs in the background until stopped", async () => {

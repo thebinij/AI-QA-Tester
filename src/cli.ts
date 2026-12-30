@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { denyRules, doctor, findAgents, guide, installSkill } from "./agents.ts";
+import { denyRules, doctor, findAgents, guide, installSkill, missingDenyRules } from "./agents.ts";
 import { closeBrowser, installBrowser, openBrowser } from "./browser.ts";
 import { approveCase, caseApproved, draftCases, loadCases, testData } from "./cases.ts";
 import { openDb } from "./db.ts";
 import { addSource, listSources, refreshSources, search } from "./knowledge.ts";
 import { readMemory, saveMemory } from "./memory.ts";
-import { projectDir } from "./paths.ts";
+import { projectDir, VERSION } from "./paths.ts";
 import { makePlan } from "./plan.ts";
-import { addProject, loadProject, missingRoles } from "./projects.ts";
+import { addProject, loadProject, missingRoles, removeProject } from "./projects.ts";
 import { linkRelease } from "./releases.ts";
 import { addDraft, approveRule, diffRules, loadRules, parseRules, replaceRules, ruleApproved, rulesText } from "./rules.ts";
 import { act, activeRun, checkCase, endCase, finishRun, needNoOpenCase, readBefore, startCase, startRun, status } from "./runner.ts";
 import { importRun, listRuns, writeSummary } from "./runs.ts";
 import { setSecret } from "./secrets.ts";
-import { serve, startBackground, stopBackground } from "./server.ts";
+import { running, serve, startBackground, stopBackground } from "./server.ts";
 import { ask, confirm, requireTerminal } from "./terminal.ts";
 import { waiting } from "./todo.ts";
 import { need, UserError, type CaseResult } from "./types.ts";
@@ -27,11 +27,12 @@ const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
   qa install-skill claude | codex | opencode              teach your agent to use qa
   qa guide                                                the same instructions as text, for any other agent
 
-  qa serve [--port 4600] | stop                           dashboard, in the background: all projects, live runs, results
+  qa serve [--port 4600] | stop                           dashboard, in the background: projects, live runs, results, settings
 
   qa project add <project> [--env uat --url https://... --roles admin,editor]
   qa project list
   qa project check <project>
+  qa project remove <project>                             moves it to the "removed" folder of the workspace
   qa secret set <project> <env> <role>
 
   qa knowledge add <project> <url or file> [--id x --title x --kind tutorial|requirement --modules a,b]
@@ -76,7 +77,7 @@ const { values: flags, positionals } = parseFlags({
   allowPositionals: true,
   options: {
     env: { type: "string" }, url: { type: "string" }, roles: { type: "string" }, id: { type: "string" }, title: { type: "string" },
-    kind: { type: "string" }, modules: { type: "string" }, note: { type: "string" }, cases: { type: "string" }, failed: { type: "boolean" }, minutes: { type: "string" }, port: { type: "string" }, foreground: { type: "boolean" }, help: { type: "boolean", short: "h" },
+    kind: { type: "string" }, modules: { type: "string" }, note: { type: "string" }, cases: { type: "string" }, failed: { type: "boolean" }, minutes: { type: "string" }, port: { type: "string" }, foreground: { type: "boolean" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
   },
 });
 const [group = "", ...rest] = positionals;
@@ -94,7 +95,9 @@ function readFile(path: string): string {
 async function project([action, ...args]: string[]) {
   const db = openDb();
   if (action === "list") {
-    for (const { name } of db.prepare("SELECT name FROM projects ORDER BY name").all()) console.log(`${name}  ${projectDir(name as string)}`);
+    const all = db.prepare("SELECT name FROM projects ORDER BY name").all();
+    if (!all.length) console.log("No projects yet. Add one: qa project add <name>");
+    for (const { name } of all) console.log(`${name}  ${projectDir(name as string)}`);
     return;
   }
   const [name] = take(args, "project") as [string];
@@ -116,7 +119,11 @@ async function project([action, ...args]: string[]) {
     const todo = waiting(db, p);
     if (todo.length) console.log(`Waiting for the developer:\n${todo.map(t => `  ${t.what}: ${t.command}`).join("\n")}`);
     if (Object.keys(p.environments).some(env => missingRoles(p, env).length)) process.exitCode = 1;
-  } else throw new UserError("Use: qa project add | list | check");
+  } else if (action === "remove") {
+    requireTerminal("Removing a project");
+    if (!await confirm(`Remove ${name}? Its files and results move to the "removed" folder. Its stored test passwords are erased.`)) return console.log("Nothing changed.");
+    console.log(`Removed. Kept in ${await removeProject(db, name)}`);
+  } else throw new UserError("Use: qa project add | list | check | remove");
 }
 
 async function secret([action, ...args]: string[]) {
@@ -248,7 +255,9 @@ async function run([action, ...args]: string[]) {
     for (const c of report.cases) console.log(`${c.status}  ${c.id}  ${c.actual || c.reason}`);
     console.log(`${report.cleanup_status}\n${report.verdict}\n${summary}`);
   } else if (action === "list") {
-    for (const r of listRuns(db, name)) console.log(`${r.run_id}  ${r.environment}  ${r.release_id}  ${r.verdict}`);
+    const runs = listRuns(db, name);
+    if (!runs.length) console.log("No runs yet.");
+    for (const r of runs) console.log(`${r.run_id}  ${r.environment}  ${r.release_id}  ${r.verdict}`);
   } else if (action === "import") {
     const note = flags.note && readFile(flags.note);
     for (const file of take(more, "results.json")) {
@@ -324,10 +333,15 @@ async function testCase([action, ...args]: string[]) {
 async function setup() {
   console.log("Browser:");
   need(installBrowser(), "The browser was not installed. Check your internet connection and run qa setup again.");
-  for (const agent of findAgents()) console.log(`Skill for ${agent}: ${installSkill(agent)}`);
+  const agents = findAgents();
+  for (const agent of agents) console.log(`Skill for ${agent}: ${installSkill(agent)}`);
   console.log();
   await checkComputer();
-  if (!process.exitCode) console.log("\nReady. Next: qa project add <name>");
+  const old = await running();
+  if (old && old.version !== VERSION) console.log(`\nDashboard restarted with version ${VERSION}: ${(await startBackground(process.argv[1]!, old.port)).url}`);
+  const { file, rules } = missingDenyRules();
+  if (agents.includes("claude") && rules.length) console.log(`\nRecommended: add these rules to ${file}\nThey keep Claude Code away from your test passwords and approvals.\n${JSON.stringify(denyRules(), null, 2)}`);
+  if (!process.exitCode) console.log("\nReady. Next: qa serve, and add your app in the dashboard");
 }
 
 async function checkComputer() {
@@ -360,7 +374,8 @@ const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret,
 
 try {
   const command = Object.hasOwn(COMMANDS, group) ? COMMANDS[group] : undefined;
-  if (flags.help || !group) console.log(HELP);
+  if (flags.version) console.log(VERSION);
+  else if (flags.help || !group) console.log(HELP);
   else if (!command) throw new UserError(`Unknown command: ${group}. See: qa --help`);
   else await command(rest);
 } catch (e) {

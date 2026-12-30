@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -118,6 +118,13 @@ export async function closeBrowser(s: Session) {
   if (!existsSync(folder(s))) return;
   await playwright(s, "close");
   rmSync(folder(s), { recursive: true, force: true });
+}
+
+/** Closes every browser of a project, also if its project.yaml cannot be read. */
+export async function closeAllBrowsers(project: string) {
+  const dir = join(projectDir(project), ".browser");
+  for (const session of existsSync(dir) ? readdirSync(dir) : []) await tool(join(dir, session), session, ["close"]);
+  rmSync(dir, { recursive: true, force: true });
 }
 
 /** Closes the browser if the current page belongs to another site. */
