@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { openDb } from "../src/db.ts";
+import { judge, verdict } from "../src/judge.ts";
+import { addSource, listSources, refreshSources, search } from "../src/knowledge.ts";
+import { readMemory, saveMemory } from "../src/memory.ts";
+import { projectDir, secretsDir } from "../src/paths.ts";
+import { makePlan } from "../src/plan.ts";
+import { addProject, loadProject, missingRoles } from "../src/projects.ts";
+import { earlierRuns, linkRelease } from "../src/releases.ts";
+import { dropOldVideos, prunePassed, render } from "../src/report.ts";
+import { addDraft, approveRule, diffRules, loadRules, parseRules, replaceRules, ruleApproved } from "../src/rules.ts";
+import { importRun, listRuns, loadRun } from "../src/runs.ts";
+import { setSecret } from "../src/secrets.ts";
+import type { CaseResult, Report } from "../src/types.ts";
+import { validateRequest, validateResult, type RunRequest } from "../src/validate.ts";
+
+const tmp = mkdtempSync(join(tmpdir(), "ai-qa-"));
+process.env.AI_QA_HOME = join(tmp, "home");
+process.env.AI_QA_CONFIG = join(tmp, "config");
+const db = openDb();
+after(() => { db.close(); rmSync(tmp, { recursive: true }); });
+
+let count = 0;
+function newProject() {
+  const name = `shop-${++count}`;
+  addProject(db, name, "uat", "https://shop.example.com", ["admin"]);
+  return name;
+}
+const file = (name: string, body: string | Buffer) => { const p = join(tmp, name); writeFileSync(p, body); return p; };
+const kase = (id: string, status: CaseResult["status"], extra: Partial<CaseResult> = {}): CaseResult =>
+  ({ id, status, expected: "e", actual: "x", reason: "", evidence: [], attempts: 1, ...extra });
+const report = (cases: CaseResult[], extra: Partial<Report> = {}): Report =>
+  ({ run_id: "run-1", release_id: "r", environment: "uat", verdict: "HOLD", gaps: [], cases, ...extra });
+
+const RULES = `version: 1
+modules:
+  orders:
+    api: [/orders]
+rules:
+  - id: ORD-1
+    module: orders
+    text: Email is optional.
+    source: owner, 2026-01-01
+`;
+
+test("project: files, secrets and names", () => {
+  const name = newProject();
+  assert.deepEqual(missingRoles(loadProject(name), "uat"), ["admin"]);
+  setSecret(name, "uat", "admin", "a@example.com", "s3cret-pass");
+  assert.deepEqual(missingRoles(loadProject(name), "uat"), []);
+  assert.equal(statSync(join(secretsDir(), `${name}.uat.json`)).mode & 0o777, 0o600);
+  assert.throws(() => addProject(db, name, "uat", "https://x.example.com", ["admin"]), /already exists/);
+  assert.throws(() => addProject(db, "../evil", "uat", "https://x.example.com", ["admin"]), /Invalid project name/);
+  assert.throws(() => addProject(db, "plain", "uat", "http://x.example.com", ["admin"]), /https/);
+  assert.throws(() => addProject(db, "creds", "uat", "https://u:p@x.example.com", ["admin"]), /credentials/);
+});
+
+test("rules: strict file with the line at fault", () => {
+  assert.equal(parseRules(RULES).rules.length, 1);
+  assert.throws(() => parseRules(RULES + "verdicts: {}\n"), /line 10: verdicts: unknown key/);
+  assert.throws(() => parseRules(RULES.replace("module: orders", "module: nope")), /line 7: rules.0.module: nope is not listed/);
+  assert.throws(() => parseRules(RULES.replace("owner, 2026-01-01", "trust me")), /source/);
+});
+
+test("rules: an approval ends when the rule or its proof changes", () => {
+  const name = newProject();
+  replaceRules(name, RULES);
+  const ok = () => { const r = loadRules(name); return ruleApproved(db, name, r, r.rules[0]!); };
+  assert.equal(ok(), false);
+  const rules = loadRules(name);
+  approveRule(db, name, rules, rules.rules[0]!);
+  assert.equal(ok(), true);
+  replaceRules(name, "# a comment\n" + RULES);
+  assert.equal(ok(), true);
+  replaceRules(name, RULES.replace("optional", "required"));
+  assert.equal(ok(), false);
+  replaceRules(name, RULES.replace("[/orders]", "[/]"));
+  assert.equal(ok(), false);
+});
+
+test("rules: drafts only add, and imports show what changes", () => {
+  const name = newProject();
+  replaceRules(name, RULES);
+  const draft = RULES.replace("ORD-1", "ORD-2").replace("owner, 2026-01-01", "observed");
+  assert.deepEqual(addDraft(name, draft), ["rule ORD-2"]);
+  assert.deepEqual(addDraft(name, draft), []);
+  assert.throws(() => addDraft(name, RULES.replace("optional", "required")), /already exists/);
+  assert.throws(() => addDraft(name, RULES.replace("[/orders]", "[/]")), /Only the developer/);
+  assert.equal(loadRules(name).rules.length, 2);
+  assert.match(diffRules(parseRules(RULES), parseRules(RULES.replace("optional", "required"))).join(), /^~ rule ORD-1/);
+});
+
+test("judge: only the module's own successful writes prove a write", () => {
+  const run = (cases: CaseResult[]) => judge(["/api/*"], { api: ["/orders"], api_exclude: ["/orders/draft"] }, cases);
+  const create = (status: CaseResult["status"], api: string[]) => kase("C", status, { kind: "write", action: "create", api });
+  const one = (c: CaseResult) => run([c])[0]!;
+  assert.deepEqual([one(create("PASS", ["POST 201 /api/v1/orders"])).status, one(create("PASS", ["POST 201 /api/v1/orders"])).confidence], ["PASS", "high"]);
+  assert.equal(one(create("PASS", ["GET 200 /api/v1/orders", "POST 200 /api/v1/auth"])).status, "FAIL");
+  assert.equal(one(create("PASS", ["POST 201 /api/v1/orders/draft"])).status, "FAIL");
+  assert.equal(one(create("PASS", ["POST 201 /api/v1/orders [service-worker]"])).status, "FAIL");
+  assert.equal(one(create("FAIL", [])).status, "BLOCKED");
+  assert.equal(one(kase("L", "PASS", { kind: "load" })).status, "NEEDS_CLARIFICATION");
+  const chain = run([create("FAIL", ["POST 500 /api/v1/orders"]), kase("D", "PASS", { needs: ["C"] })]);
+  assert.deepEqual(chain.map(c => c.status), ["FAIL", "BLOCKED"]);
+  assert.equal(verdict([kase("A", "PASS")]), "READY_FOR_QA_REVIEW");
+  assert.equal(verdict([kase("A", "PASS")], ["gap"]), "HOLD");
+  assert.equal(verdict([]), "HOLD");
+});
+
+test("report: escaping and video cleanup", () => {
+  const runs = join(tmp, "reports");
+  for (const run of ["old", "new", "newer"]) mkdirSync(join(runs, run, "evidence"), { recursive: true });
+  for (const run of ["old", "new", "newer"]) for (const v of ["A.webm", "B.webm", "A.png"]) writeFileSync(join(runs, run, "evidence", v), "");
+  writeFileSync(join(runs, "old/results.json"), '{"finished_at":"2026-01-01T00:00:00Z"}');
+  writeFileSync(join(runs, "newer/results.json"), '{"finished_at":"2026-03-01T00:00:00Z"}');
+  const r = report([
+    kase("A", "PASS", { expected: "<b>", evidence: ["evidence/A.webm", "evidence/A.png"] }),
+    kase("B", "FAIL", { evidence: ["evidence/B.webm"] }),
+  ], { finished_at: "2026-02-01T00:00:00Z" });
+  assert.match(render(r), /&lt;b&gt;/);
+  prunePassed(r, join(runs, "new"));
+  assert.deepEqual(r.cases.map(c => c.evidence), [["evidence/A.png"], ["evidence/B.webm"]]);
+  dropOldVideos(r, join(runs, "new"));
+  assert.deepEqual(["old", "new", "newer"].map(d => existsSync(join(runs, d, "evidence/B.webm"))), [false, true, true]);
+});
+
+test("validate: permissions, evidence and verdict", () => {
+  const request: RunRequest = {
+    environment: "uat", release_id: "r", scope: "full", selected_case_ids: ["A"], approved_case_ids: ["A"],
+    allowed_mutations: ["create"], cleanup_delete_approved: false, budget: { max_minutes: 1, max_actions_per_case: 1, max_recoveries_per_case: 1 },
+  };
+  const context = { cases: [{ id: "A", role: "admin", mutations: ["create" as const], expected: "e" }], roles: ["admin"], production: false };
+  assert.deepEqual(validateRequest(request, context), []);
+  assert.match(validateRequest({ ...request, approved_case_ids: [], allowed_mutations: [] }, { ...context, roles: [] }).join(), /role.*mutation.*not approved/);
+  assert.throws(() => validateRequest(request, { ...context, production: true }), /Production/);
+  assert.throws(() => validateRequest({ ...request, allowed_mutations: ["delete"] }, context), /separate approval/);
+  file("proof.png", "x");
+  const done = report([kase("A", "PASS", { evidence: ["proof.png"] })], {
+    verdict: "READY_FOR_QA_REVIEW", scope: "full", browser: "b", build_id: null, usage: null, cleanup_status: "", created_records: [], started_at: "t", finished_at: "t" });
+  validateResult(request, context, done, tmp);
+  assert.throws(() => validateResult(request, context, { ...done, verdict: "HOLD" }, tmp), /must be READY/);
+  assert.throws(() => validateResult({ ...request, approved_case_ids: [] }, context, done, tmp), /no approved expectation/);
+  assert.throws(() => validateResult(request, context, { ...done, cases: [kase("A", "PASS", { evidence: ["../x"] })] }, tmp), /evidence/);
+});
+
+test("plan and releases: one plan per note, earlier runs found by its text", () => {
+  const name = newProject();
+  writeFileSync(join(projectDir(name), "memory/modules/deliveries.md"), "");
+  const note = file("v1.html", "<style>p{}</style><ul><li>Delivery has <b>email</b></li></ul>");
+  const { path } = makePlan(db, name, note);
+  assert.match(readFileSync(path, "utf8"), /\| R1 \| Delivery has email \|/);
+  assert.match(readFileSync(path, "utf8"), /deliveries\.md/);
+  assert.equal(makePlan(db, name, note).message, "Plan exists, use it.");
+  writeFileSync(note, "<p>changed</p>");
+  assert.match(makePlan(db, name, note).message, /^NOTE CHANGED/);
+
+  const results = file("results.json", JSON.stringify(report([kase("A", "FAIL")])));
+  importRun(db, name, results);
+  importRun(db, name, results);
+  linkRelease(db, name, "<p>Email  added</p>", "r");
+  assert.equal(listRuns(db, name).length, 1);
+  assert.deepEqual(loadRun(db, listRuns(db, name)[0]!.id).cases, [kase("A", "FAIL")]);
+  assert.deepEqual(earlierRuns(db, name, "<div><b>email</b> added</div>").map(r => r.cases), [{ A: "FAIL" }]);
+  assert.deepEqual(earlierRuns(db, name, "<p>Email removed</p>"), []);
+});
+
+test("memory: checked, versioned, and only what a run needs", () => {
+  const name = newProject();
+  setSecret(name, "uat", "admin", "a@example.com", "s3cret-pass");
+  const p = loadProject(name);
+  const text = (body: string) => `---\nmodule: orders\nabout: Order list\nlast_verified: 2026-01-01\nenvironment: uat\n---\n## Navigation\n${body}\n## Steps\n## Fixtures\n## Teardown\n## Traps\n`;
+  saveMemory(db, p, "orders", text("Menu > Orders"));
+  saveMemory(db, p, "orders", text("Sidebar > Orders"));
+  assert.match(db.prepare("SELECT body FROM memory_history WHERE project = ?").get(name)!.body as string, /Menu > Orders/);
+  assert.throws(() => saveMemory(db, p, "orders", text("use s3cret-pass")), /stored username or password/);
+  assert.throws(() => saveMemory(db, p, "orders", text("x\n".repeat(150))), /shorten/);
+  assert.throws(() => saveMemory(db, p, "orders", text("").replace("## Traps", "")), /Traps/);
+  assert.match(readMemory(name, []), /- orders: Order list/);
+  assert.doesNotMatch(readMemory(name, []), /Sidebar/);
+  assert.match(readMemory(name, ["orders"], new Date("2026-03-01")), /may be outdated[\s\S]*Sidebar/);
+  assert.doesNotMatch(readMemory(name, ["orders"], new Date("2026-01-05")), /outdated/);
+});
+
+/** A minimal but valid PDF holding one line of text. */
+function pdf(text: string) {
+  const stream = `BT /F1 12 Tf 20 100 Td (${text}) Tj ET`;
+  const objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+    `<</Length ${stream.length}>>stream\n${stream}\nendstream`, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"];
+  let out = "%PDF-1.4\n";
+  const offsets = objects.map((o, i) => { const at = out.length; out += `${i + 1} 0 obj${o}endobj\n`; return at; });
+  const xref = out.length;
+  out += `xref\n0 6\n0000000000 65535 f \n${offsets.map(o => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  return out + `trailer<</Size 6/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
+}
+
+test("knowledge: web page, PDF and Nepali text are searchable and separate per project", async () => {
+  const name = newProject(), other = newProject();
+  let page = "<title>t</title><nav>Menu</nav><div>Add a beneficiary</div><p>लाभग्राही थप्नुहोस्</p><script>secret()</script>";
+  const server = createServer((_, res) => { res.setHeader("content-type", "text/html; charset=utf-8"); res.end(page); }).listen(0, "127.0.0.1");
+  await new Promise(done => server.once("listening", done));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/help/guide`;
+    assert.equal((await addSource(db, name, url)).id, "guide");
+    await addSource(db, name, file("manual.pdf", pdf("Refunds need a manager")), { kind: "requirement" });
+    assert.equal(search(db, name, "refunds manager")[0]!.source, "manual");
+    assert.equal(search(db, name, "लाभग्राही")[0]!.source, "guide");
+    assert.deepEqual(search(db, name, "secret"), []);
+    assert.deepEqual(search(db, other, "beneficiary"), []);
+    await assert.rejects(addSource(db, name, url), /already exists/);
+    await assert.rejects(addSource(db, name, file("a.png", "x")), /Cannot read/);
+    assert.deepEqual(await refreshSources(db, name), { changed: [], failed: [] });
+    page = "<p>Remove a beneficiary</p>";
+    assert.deepEqual((await refreshSources(db, name)).changed, ["guide"]);
+    assert.deepEqual(search(db, name, "लाभग्राही"), []);
+    assert.equal(listSources(name).length, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("command line: decisions are refused without a terminal", () => {
+  const name = newProject();
+  replaceRules(name, RULES);
+  const qa = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), ...args], { encoding: "utf8", input: "yes\nyes\n" });
+  for (const args of [["rules", "approve", name], ["rules", "import", name, file("r.yaml", RULES)], ["secret", "set", name, "uat", "admin"]]) {
+    const { status, stderr } = qa(...args);
+    assert.equal(status, 1);
+    assert.match(stderr, /by a person, in a terminal/);
+  }
+  assert.match(qa("rules", "show", name).stdout, /^DRAFT +ORD-1/);
+  assert.equal(qa("project", "check", name).status, 1);
+  assert.match(qa("--nope").stderr, /See: qa --help/);
+  assert.match(qa("constructor").stderr, /Unknown command/);
+});
