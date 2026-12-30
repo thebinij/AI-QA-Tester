@@ -143,10 +143,13 @@ test("dashboard: adds a project and changes its settings", async () => {
   const change = { "url.uat": "https://new.example.com", roles: "admin", username: "User", password: "Password", submit: "Sign in", video: "fail", api_prefix: "/api, /v2", session_api: "", new_env: "production", new_url: "https://example.com" };
   assert.match((await submit("/project/blog/", { ...change, video: "sometimes" })).body, /video must be/);
   assert.equal(loadProject("blog").video, "all");
+  assert.match((await submit("/project/blog/", { ...change, video_quality: "huge" })).body, /video_quality must be/);
   assert.equal((await submit("/project/blog/", change)).status, 303);
   assert.deepEqual(loadProject("blog"), { name: "blog", environments: { uat: { url: "https://new.example.com" }, production: { url: "https://example.com", production: true } },
     roles: ["admin"], login: { username: "User", password: "Password", submit: "Sign in" }, api_prefix: ["/api", "/v2"], video: "fail" });
   assert.match(readFileSync(file, "utf8"), /^# my note/);
+  assert.equal((await submit("/project/blog/", { ...change, "url.production": "https://example.com", new_env: "", new_url: "", video_quality: "small" })).status, 303);
+  assert.match((await ask("/project/blog/")).body, /<option value="small" selected>/);
   assert.match((await ask("/project/blog/")).body, /Not approved yet[\s\S]*uat, production[\s\S]*qa project approve blog/);
   assert.equal(settingsApproved(db, loadProject("blog"), "uat"), false);
   assert.match((await ask("/project/blog/")).body, /value="https:\/\/new\.example\.com"/);

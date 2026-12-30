@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import * as browser from "./browser.ts";
@@ -13,12 +13,15 @@ import { loadRun, writeSummary, type RunRow } from "./runs.ts";
 import { getSecrets } from "./secrets.ts";
 import { need, UserError, type CaseResult, type Report, type Status } from "./types.ts";
 import { validateRequest, validateResult, type Context, type RunRequest } from "./validate.ts";
+import { retime, shortTime } from "./video.ts";
 import { breakWay, knownWay, saveWay, type Step } from "./ways.ts";
 
 /** Fixed when the run starts. Later edits of the cases file belong to the next run. */
 type Plan = { cases: TestCase[]; scope: "full" | "release" | "failed"; stamp: string; max_minutes: number };
 export type Run = { row: RunRow; plan: Plan; project: Project; rules: Rules };
-type Attempt = { attempt: number; started_at: string; actions: string[][]; steps: Step[]; numbers: Record<string, number> };
+type Attempt = { attempt: number; started_at: string; actions: string[][]; steps: Step[]; numbers: Record<string, number>; moments: Moment[] };
+/** What was done when, by the clock. The first one begins with the video. */
+type Moment = { what: string; from: number; to: number; stuck?: boolean };
 
 const MAX_ACTIONS = 60;
 const MAX_ATTEMPTS = 2;
@@ -116,7 +119,7 @@ const writeResults = (db: DatabaseSync, run: Run) =>
 
 function openAttempt(db: DatabaseSync, run: Run): { c: TestCase; attempt: Attempt } | undefined {
   const row = db.prepare("SELECT * FROM case_attempts WHERE run = ? AND finished_at IS NULL").get(run.row.id) as Record<string, any> | undefined;
-  return row && { c: planned(run, row.case_id), attempt: { attempt: row.attempt, started_at: row.started_at, actions: JSON.parse(row.actions), steps: JSON.parse(row.steps), numbers: JSON.parse(row.numbers) } };
+  return row && { c: planned(run, row.case_id), attempt: { attempt: row.attempt, started_at: row.started_at, actions: JSON.parse(row.actions), steps: JSON.parse(row.steps), numbers: JSON.parse(row.numbers), moments: JSON.parse(row.moments) } };
 }
 function current(db: DatabaseSync, run: Run) {
   const open = openAttempt(db, run);
@@ -151,7 +154,8 @@ export async function startCase(db: DatabaseSync, run: Run, id: string): Promise
   db.prepare("INSERT INTO case_attempts (run, case_id, attempt, started_at) VALUES (?, ?, ?, ?)").run(run.row.id, id, attempt, now());
   try {
     const video = run.project.video === "off" ? undefined : join(run.row.folder, "evidence", `${videoName(c, attempt)}.webm`);
-    await browser.startCase(session(run, c), run.rules.modules[c.module]!.page ?? run.project.environments[run.row.environment]!.url, Boolean(c.action), video);
+    const from = await browser.startCase(session(run, c), run.rules.modules[c.module]!.page ?? run.project.environments[run.row.environment]!.url, Boolean(c.action), video);
+    if (video) addMoment(db, run, { what: "Open the page", from, to: Date.now() });
   } catch (e) {
     await browser.endCase(session(run, c), run.project.video !== "off");
     // nothing was tested yet, so this does not use up the attempt
@@ -175,10 +179,22 @@ export async function act(db: DatabaseSync, s: browser.Session, command: string,
   const filled = args.map(a => fillIn(a, data));
   // named before the click, because the element may be gone after it. Kept only if the command worked, so dead ends are not repeated
   const step = LOOKS.includes(command) ? undefined : await Promise.all(filled.map((a, i) => i < (ELEMENTS[command] ?? 0) ? browser.lastingName(s, a) : a));
-  const out = await browser.browse(s, command, filled);
-  if (step) addStep(db, run, ["browser", command, ...step]);
-  return out;
+  const from = Date.now();
+  try {
+    const out = await browser.browse(s, command, filled);
+    if (step) addStep(db, run, ["browser", command, ...step]);
+    return out;
+  } finally {
+    if (step) addMoment(db, run, { what: inWords(command, step), from, to: Date.now() });
+  }
 }
+
+/** For people: click "Add order" instead of a locator. */
+const inWords = (command: string, args: string[]) =>
+  [command, ...args.map((a, i) => i < (ELEMENTS[command] ?? 0) ? `"${/name: '((?:[^'\\]|\\.)*)'/.exec(a)?.[1] ?? /name="([^"]*)"/.exec(a)?.[1] ?? /^getBy\w+\('((?:[^'\\]|\\.)*)'/.exec(a)?.[1] ?? a}"` : a)].join(" ");
+
+const addMoment = (db: DatabaseSync, run: Run, moment: Moment) =>
+  db.prepare("UPDATE case_attempts SET moments = json_insert(moments, '$[#]', json(?)) WHERE run = ? AND finished_at IS NULL").run(JSON.stringify(moment), run.row.id);
 
 const addStep = (db: DatabaseSync, run: Run, step: Step) =>
   db.prepare("UPDATE case_attempts SET steps = json_insert(steps, '$[#]', json(?)) WHERE run = ? AND finished_at IS NULL")
@@ -248,7 +264,7 @@ export async function readBefore(db: DatabaseSync, run: Run, id: string, target:
 const writes = (run: Run, c: TestCase, calls: browser.Call[]) =>
   calls.flatMap((call, i) => /^(POST|PUT|PATCH|DELETE) 2/.test(call.line) && relevantCalls(run.project.api_prefix, run.rules.modules[c.module], [call.line]).length ? [i] : []);
 
-/** The program reads the page, compares, and saves a screenshot. Each check counts once per attempt. */
+/** The program reads the page, compares, and shows in the video what it read. Each check counts once per attempt. */
 export async function checkCase(db: DatabaseSync, run: Run, id: string, target?: string) {
   needSettings(db, run.project, run.row.environment);
   const { c, attempt } = current(db, run);
@@ -285,11 +301,15 @@ export async function checkCase(db: DatabaseSync, run: Run, id: string, target?:
   const { matched, expected } = compare(filled, browser.withPassword(s, reading.text), attempt.numbers[id]);
   const full = reading.text.replace(/\s+/g, " ").trim();
   const actual = check.absent !== undefined ? (matched ? "not on the page" : `"${filled.absent}" is on the page`) : `"${full.slice(0, 200)}${full.length > 200 ? "..." : ""}"`;
-  await browser.screenshot(s, join(run.row.folder, "evidence", `${videoName(c, attempt.attempt)}.${id}.png`));
   db.prepare("INSERT INTO check_results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(run.row.id, c.id, attempt.attempt, id, expected, actual, Number(matched), target ?? "whole page", reading.element, reading.page);
   addStep(db, run, ["check", id, ...(name ? [name] : [])]);
-  if (!matched && run.project.video !== "off") await browser.videoChapter(s, `Failed: ${check.what}`);
+  if (run.project.video !== "off") {
+    // text that had to be gone is shown where it still is
+    const where = target ?? (matched ? undefined : `getByText(${JSON.stringify(filled.absent)}).first()`);
+    const from = where ? await browser.showCheck(s, where, matched) : Date.now();
+    addMoment(db, run, { what: `Check: ${check.what}`, from, to: Date.now(), ...(!matched && { stuck: true }) });
+  }
   return { matched, expected, actual, element: reading.element };
 }
 
@@ -304,8 +324,9 @@ export async function endCase(db: DatabaseSync, run: Run, blocked?: string, who 
   need(failed || blocked !== undefined || !missing.length, `Checks not done: ${missing.join(", ")}. Do them, or: qa case block ${run.project.name} <reason>`);
   need(blocked === undefined || blocked.trim(), "Say why the case cannot continue.");
 
-  await browser.screenshot(session(run, c), join(run.row.folder, "evidence", `${videoName(c, attempt.attempt)}.end.png`));
+  const ended = Date.now();
   const api = await browser.endCase(session(run, c), run.project.video !== "off");
+  const clip = shorten(run, videoName(c, attempt.attempt), [...attempt.moments, ...(blocked !== undefined && !failed ? [{ what: "Stopped here", from: ended, to: ended, stuck: true }] : [])]);
   const what = (id: string) => c.checks.find(k => k.id === id)!.what;
   const tell = (list: typeof rows) => list.map(r => `${what(r.check_id)}: expected ${r.expected}, found ${r.actual} in ${r.element}.`).join(" ");
   const folder = join(run.row.folder, "evidence");
@@ -316,7 +337,7 @@ export async function endCase(db: DatabaseSync, run: Run, blocked?: string, who 
     id: c.id, status, expected: c.expected, reason, actual: status === "BLOCKED" ? "" : tell(failed ? rows.filter(r => !r.matched) : rows), attempts: attempt.attempt, api: api ?? [],
     kind: c.kind ?? (c.action ? "write" : "load"), ...(c.action && { action: c.action }),
     // names of extra tabs and retries all start with the case id and a dot or a tab number
-    evidence: readdirSync(folder).filter(f => f.startsWith(`${c.id}.`) || new RegExp(`^${c.id}-\\d+\\.webm$`).test(f)).sort().map(f => `evidence/${f}`),
+    evidence: readdirSync(folder).filter(f => f.startsWith(`${c.id}.`) || new RegExp(`^${c.id}-\\d+\\.webm$`).test(f)).sort().map(f => `evidence/${f}`), ...(clip && { clip }),
   }]) as [CaseResult];
   const first = db.prepare("SELECT status FROM case_attempts WHERE run = ? AND case_id = ? AND attempt = 1 AND finished_at IS NOT NULL").get(run.row.id, c.id);
   if (judged.status === "PASS" && first?.status === "FAIL") {
@@ -333,6 +354,17 @@ export async function endCase(db: DatabaseSync, run: Run, blocked?: string, who 
   return judged;
 }
 
+/** Takes the waiting out of a video, and says what happens when. A video that cannot be changed is kept whole. */
+function shorten(run: Run, name: string, moments: Moment[]): CaseResult["clip"] {
+  const video = `evidence/${name}.webm`, file = join(run.row.folder, video), began = moments[0]?.from;
+  if (began === undefined || !existsSync(file)) return undefined;
+  const steps = moments.map(m => ({ ...m, from: m.from - began, to: m.to - began }));
+  // shortcut: only the first tab's video is shortened, others start at a time that is not known. Upgrade when apps with several tabs matter
+  const time = shortTime(steps);
+  const short = retime(file, time) ? time : (t: number) => t;
+  return { video, moments: steps.map(({ what, from, stuck }) => ({ at: Math.round(short(from) / 100) / 10, what, ...(stuck && { stuck }) })) };
+}
+
 /** Completes the report. Cases that never ran are listed with the reason. */
 export async function finishRun(db: DatabaseSync, run: Run): Promise<{ report: Report; summary: string }> {
   const open = openAttempt(db, run);
@@ -347,6 +379,8 @@ export async function finishRun(db: DatabaseSync, run: Run): Promise<{ report: R
   const created = plan.cases.filter(c => (c.action === "create" || c.action === "import") && report.cases.find(r => r.id === c.id)?.api?.some(x => /^(POST|PUT|PATCH) 2/.test(x)))
     .map(c => ({ case: c.id, data: Object.values(testData(plan.stamp)), removed: plan.cases.some(d => d.action === "delete" && passed.has(d.id) && d.needs?.includes(c.id)) }));
   const left = created.filter(r => !r.removed).map(r => r.case);
+  // a result without its video is not proof enough
+  if (project.video !== "off") report.gaps.push(...report.cases.filter(c => c.attempts && c.status !== "BLOCKED" && !c.evidence.length).map(c => `${c.id}: no video was recorded.`));
   Object.assign(report, {
     finished_at: now(), verdict: verdict(report.cases, report.gaps), created_records: created,
     cleanup_status: left.length ? `Test data not removed, made by: ${left.join(", ")}` : created.length ? "All test data removed." : "No test data was made.",

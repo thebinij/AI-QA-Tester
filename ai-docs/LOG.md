@@ -111,3 +111,12 @@ This file is public. Never write passwords, real data or private project names h
 - A refused note keeps the typed text, with the reason beside it. "Add something" is now in each module and offers only the kinds that module accepts.
 - "Run tests" is offered only where a run can start: settings approved, a password stored, no active run.
 - Removing a note asks first, saving says "Saved.", long notes are shown in full, and statuses and sources are written in words.
+
+## 2026-12-30: Short videos that show where a case got stuck
+
+- Videos were mostly waiting. `video.ts` rewrites the frame times inside the WebM file, because the ffmpeg that comes with the browser cannot cut and join. Every frame stays, so nothing is hidden or encoded again.
+- Clicks and checks are framed in the video. A failed or blocked case opens at that moment, and each step links to its own.
+- Saved screenshots are gone. The video is the only picture kept, so `video: fail` now also removes the videos of passed cases.
+- Videos are 1280 x 720 by default. `video_quality: small` in `project.yaml` gives 960 x 540.
+- Framing costs about 1 to 2 seconds for each action and check.
+- Only the first tab's video is shortened.

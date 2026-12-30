@@ -125,6 +125,7 @@ The agent writes cases and the program decides the result. Cases that only read 
     qa run finish shop                      # verdict and summary.html, with a video of each case
 
 - Checks: `equals`, `contains`, `absent` (reads the whole page) and `changes_by`. `{{email}}`, `{{name}}` and `{{unique}}` are test data made for the run.
+- Each case has one short video. Waiting is speeded up, clicks are framed in orange, and checks in green or red. A failed or blocked case opens where it got stuck, and each step below the video is a link to its moment. Under Settings you choose which videos to keep, and sharp or small ones.
 - `action` is the one kind of change you allow. Without it, the case cannot change data. The program opens writing for the whole case, so it does not stop a different change to the same app: watch the video. Production is always read-only.
 - `"kind": "validate"` is for forms that must be refused: the case fails if anything is sent.
 - No command accepts a status. A write passes only if the server confirmed it.

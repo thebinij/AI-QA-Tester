@@ -19,7 +19,15 @@ const MEDIA: Record<string, string> = { ".webm": "video/webm", ".mp4": "video/mp
 const RECENT = 10;
 
 /** Refreshes a page marked data-live every second if it changed, and the live picture as fast as it can be taken. */
-const SCRIPT = `addEventListener("submit", ev => { const q = ev.submitter?.dataset.confirm ?? ev.target.dataset.confirm; if (q && !confirm(q)) ev.preventDefault(); });
+const SCRIPT = `addEventListener("click", ev => { // a step below a video moves that video
+  const at = ev.target.closest?.("figure a[href*='#t=']"), video = at?.closest("figure").querySelector("video");
+  if (!video) return;
+  ev.preventDefault();
+  video.currentTime = Number(at.hash.slice(3));
+  video.play();
+  video.scrollIntoView({ block: "nearest" });
+});
+addEventListener("submit", ev => { const q = ev.submitter?.dataset.confirm ?? ev.target.dataset.confirm; if (q && !confirm(q)) ev.preventDefault(); });
 let last;
 const live = () => document.querySelector("[data-live]") && !document.hidden;
 setInterval(async () => {
@@ -202,7 +210,7 @@ export function serve(db: DatabaseSync, port: number): Promise<Server> {
     if (project && action === "memory") { const { title, body } = memoryPage(db, project); return send(200, shell(title, saved(body))); }
     if (path === "/health") return send(200, JSON.stringify({ pid: process.pid, workspace: workspace(), version: VERSION }), "application/json");
     if (path === "/app.js") return send(200, SCRIPT, "text/javascript");
-    if (run && rest === "") return send(200, run.status === "running" ? liveRun(db, run.id, run.project, run.environment) : summaryOf(db, run.id).replace("<main>", `<main>${HOME}`));
+    if (run && rest === "") return send(200, run.status === "running" ? liveRun(db, run.id, run.project, run.environment) : summaryOf(db, run.id).replace("<main>", `<main>${HOME}`).replace("</head>", `<script src="/app.js" defer></script></head>`));
     if (run && rest === "live.png") {
       const open = run.status === "running" && openSession(db, activeRun(db, run.project, run.environment));
       const picture = open && await livePicture(open);

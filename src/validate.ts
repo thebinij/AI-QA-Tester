@@ -70,7 +70,7 @@ export function validateResult(r: RunRequest, { cases, roles }: Context, report:
       need(r.approved_case_ids.includes(id), `${id}: no approved expectation.`);
       need(roles.includes(c.role), `${id}: role unavailable.`);
       need(subset(c.mutations, r.allowed_mutations), `${id}: write not authorized.`);
-      need(row.actual.trim() && row.evidence.length && row.attempts > 0, `${id}: actual results, evidence and attempts required.`);
+      need(row.actual.trim() && row.attempts > 0, `${id}: actual results and attempts required.`);
       need(status !== "FLAKY" || row.attempts >= 2, `${id}: flaky requires multiple attempts.`);
     } else {
       need(row.reason.trim(), `${id}: reason required for ${status}.`);
