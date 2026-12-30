@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { escapeHtml as e } from "./html.ts";
-import type { CaseResult, Report } from "./types.ts";
+import { escapeHtml as e, page, tag, when } from "./html.ts";
+import type { CaseResult, Report, Status } from "./types.ts";
 
 const VIDEO = [".webm", ".mp4"];
 const isVideo = (path: string) => VIDEO.includes(extname(path));
@@ -33,24 +33,48 @@ export function dropOldVideos(report: Report, folder: string) {
     for (const run of older) for (const ext of VIDEO) rmSync(join(run, "evidence", c.id + ext), { force: true });
 }
 
-export function render(report: Report): string {
-  const media = (evidence: string[]) => evidence.filter(isVideo).map(p =>
-    `<figure><video controls preload="metadata" width="480" src="${e(p)}"></video><figcaption>${e(basename(p, extname(p)))}</figcaption></figure>`).join("") || "no video";
-  const api = (calls: string[] | null | undefined) => {
-    if (!calls) return "not logged";
-    if (!calls.length) return "<b>no API call</b>";
-    return `<details><summary>${calls.length} call(s)</summary>${calls.map(e).join("<br>")}</details>`;
+const ORDER: Status[] = ["FAIL", "FLAKY", "BLOCKED", "NEEDS_CLARIFICATION", "NOT_RUN", "PASS"];
+
+/** What changed since an earlier run of the same release. */
+export function changes(report: Report, previous: Report): string[] {
+  const before = new Map(previous.cases.map(c => [c.id, c.status]));
+  return report.cases.flatMap(c => {
+    const old = before.get(c.id);
+    return !old ? [`${c.id}: new, ${c.status}`] : old !== c.status ? [`${c.id}: ${old}, now ${c.status}`] : [];
+  });
+}
+
+function duration(from?: string, to?: string): string {
+  const seconds = Math.round((Date.parse(to ?? "") - Date.parse(from ?? "")) / 1000);
+  if (Number.isNaN(seconds)) return "not known";
+  return seconds < 60 ? `${seconds} seconds` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+/** The final summary of a run, built only from stored results. Links to evidence are relative to the run folder. */
+export function render(report: Report, previous?: Report): string {
+  const cases = ORDER.flatMap(status => report.cases.filter(c => c.status === status));
+  const ids = (status: Status) => cases.filter(c => c.status === status).map(c => c.id);
+  const counts = ORDER.filter(s => ids(s).length);
+  const reasons = [...counts.filter(s => s !== "PASS").map(s => `${tag(s)}: ${e(ids(s).join(", "))}`), ...report.gaps.map(g => `Gap: ${e(g)}`)];
+  const list = (items: string[]) => `<ul>${items.map(i => `<li>${i}</li>`).join("")}</ul>`;
+  const name = (path: string) => e(basename(path, extname(path)));
+
+  const one = (c: CaseResult) => {
+    const images = c.evidence.filter(p => /\.(png|jpe?g)$/i.test(p));
+    const api = c.api === undefined || c.api === null ? "not logged" : !c.api.length ? "none" : `<details><summary>${c.api.length} calls</summary>${c.api.map(e).join("<br>")}</details>`;
+    return `<article id="${e(c.id)}"><h3>${e(c.id)} ${tag(c.status)}${c.confidence ? ` <span class="muted">(${e(c.confidence)} confidence)</span>` : ""}</h3><dl>
+<dt>Expected</dt><dd>${e(c.expected)}</dd>${c.actual ? `<dt>Found</dt><dd>${e(c.actual)}</dd>` : ""}${c.reason ? `<dt>Reason</dt><dd>${e(c.reason)}</dd>` : ""}
+${c.confidence_reason ? `<dt>Proof</dt><dd>${e(c.confidence_reason)}</dd>` : ""}<dt>API calls</dt><dd>${api}</dd></dl>
+${c.evidence.filter(isVideo).map(p => `<figure><video controls preload="metadata" src="${e(p)}"></video><figcaption class="muted">${name(p)}</figcaption></figure>`).join("") || (c.attempts ? `<p class="muted">No video.</p>` : "")}
+${images.length ? `<details><summary>${images.length} screenshots</summary>${images.map(p => `<figure><img loading="lazy" alt="${name(p)}" src="${e(p)}"><figcaption class="muted">${name(p)}</figcaption></figure>`).join("")}</details>` : ""}</article>`;
   };
-  const row = (c: CaseResult) =>
-    `<tr class="${e(c.status)}"><td>${e(c.id)}</td><td title="${e(c.confidence_reason ?? "")}">${e(c.status)}${c.confidence ? ` (${e(c.confidence)} confidence)` : ""}</td><td>${e(c.expected)}</td>` +
-    `<td>${e(c.actual || c.reason)}</td><td>${api(c.api)}</td><td>${media(c.evidence)}</td></tr>`;
-  const counts = new Map<string, number>();
-  for (const c of report.cases) counts.set(c.status, (counts.get(c.status) ?? 0) + 1);
-  return `<!doctype html><meta charset="utf-8"><title>QA ${e(report.run_id)}</title>
-<style>body{font:14px system-ui;margin:24px}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:6px;vertical-align:top}
-.PASS td:nth-child(2){background:#cfc}.FAIL td:nth-child(2),.FLAKY td:nth-child(2){background:#fcc}</style>
-<h1>${e(report.release_id)} / ${e(report.environment)}: ${e(report.verdict)}</h1>
-<p>${e([...counts].sort().map(([k, v]) => `${k} ${v}`).join(", "))}</p>
-<table><tr><th>Case</th><th>Status</th><th>Expected</th><th>Actual / reason</th><th>API</th><th>Video</th></tr>${report.cases.map(row).join("")}</table>
-<h2>Gaps</h2><ul>${report.gaps.map(g => `<li>${e(g)}</li>`).join("")}</ul>`;
+  const changed = previous && changes(report, previous);
+  return page(`${report.release_id} on ${report.environment}`, `<h1>${e(report.release_id)} on ${e(report.environment)}: ${tag(report.verdict)}</h1>
+<p class="muted">${e(report.run_id)}${report.finished_at ? `, finished ${when(report.finished_at)}` : ""}</p>
+<section><p>${counts.map(s => `${tag(s)} ${ids(s).length}`).join(" &nbsp; ") || "No cases."}</p>
+${report.verdict === "HOLD" ? `<p>Why it is on hold:</p>${list(reasons)}` : "<p>Every case passed. A person decides on the release.</p>"}
+<dl><dt>Time</dt><dd>${duration(report.started_at, report.finished_at)}</dd><dt>AI usage</dt><dd>${report.usage ? e(typeof report.usage === "string" ? report.usage : JSON.stringify(report.usage)) : "not known"}</dd>
+<dt>Test data</dt><dd>${e(report.cleanup_status || "not recorded")}</dd></dl></section>
+${changed ? `<h2>Since the last run</h2><p class="muted">Compared with ${e(previous.run_id)}</p>${changed.length ? list(changed.map(e)) : "<p>No case changed.</p>"}` : ""}
+<h2>Cases</h2>${cases.map(one).join("")}`);
 }

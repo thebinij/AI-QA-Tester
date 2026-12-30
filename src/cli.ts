@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { denyRules, doctor, installSkill } from "./agents.ts";
+import { denyRules, doctor, guide, installSkill } from "./agents.ts";
 import { closeBrowser, openBrowser } from "./browser.ts";
 import { approveCase, caseApproved, draftCases, loadCases, testData } from "./cases.ts";
 import { openDb } from "./db.ts";
@@ -15,13 +15,18 @@ import { addDraft, approveRule, diffRules, loadRules, parseRules, replaceRules, 
 import { act, activeRun, checkCase, endCase, finishRun, needNoOpenCase, readBefore, startCase, startRun, status } from "./runner.ts";
 import { importRun, listRuns, writeSummary } from "./runs.ts";
 import { setSecret } from "./secrets.ts";
+import { serve, startBackground, stopBackground } from "./server.ts";
 import { ask, confirm, requireTerminal } from "./terminal.ts";
+import { waiting } from "./todo.ts";
 import { need, UserError, type CaseResult } from "./types.ts";
 
 const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
 
   qa doctor                                               check this computer
-  qa install-skill claude                                 teach your agent to use qa
+  qa install-skill claude | codex | opencode              teach your agent to use qa
+  qa guide                                                the same instructions as text, for any other agent
+
+  qa serve [--port 4600] | stop                           dashboard, in the background: all projects, live runs, results
 
   qa project add <project> [--env uat --url https://... --roles admin,editor]
   qa project list
@@ -70,7 +75,7 @@ const { values: flags, positionals } = parseFlags({
   allowPositionals: true,
   options: {
     env: { type: "string" }, url: { type: "string" }, roles: { type: "string" }, id: { type: "string" }, title: { type: "string" },
-    kind: { type: "string" }, modules: { type: "string" }, note: { type: "string" }, cases: { type: "string" }, failed: { type: "boolean" }, minutes: { type: "string" }, help: { type: "boolean", short: "h" },
+    kind: { type: "string" }, modules: { type: "string" }, note: { type: "string" }, cases: { type: "string" }, failed: { type: "boolean" }, minutes: { type: "string" }, port: { type: "string" }, foreground: { type: "boolean" }, help: { type: "boolean", short: "h" },
   },
 });
 const [group = "", ...rest] = positionals;
@@ -101,13 +106,11 @@ async function project([action, ...args]: string[]) {
   } else if (action === "check") {
     const p = loadProject(name);
     const rules = loadRules(name);
-    const missing = Object.keys(p.environments).flatMap(env => missingRoles(p, env).map(role => `${env} ${role}`));
     const drafts = rules.rules.filter(r => !ruleApproved(db, name, rules, r)).length;
     console.log(`Files ok. Rules: ${rules.rules.length - drafts} approved, ${drafts} draft.`);
-    if (missing.length) {
-      console.log(`Passwords missing:\n${missing.map(m => `  qa secret set ${name} ${m}`).join("\n")}`);
-      process.exitCode = 1;
-    }
+    const todo = waiting(db, p);
+    if (todo.length) console.log(`Waiting for the developer:\n${todo.map(t => `  ${t.what}: ${t.command}`).join("\n")}`);
+    if (Object.keys(p.environments).some(env => missingRoles(p, env).length)) process.exitCode = 1;
   } else throw new UserError("Use: qa project add | list | check");
 }
 
@@ -170,7 +173,7 @@ async function rules([action, ...args]: string[]) {
     console.log(`Imported. New and changed rules are drafts until: qa rules approve ${name}`);
   } else if (action === "approve") {
     requireTerminal("Approving rules");
-    if (!drafts.length) return console.log("No draft rules.");
+    if (!drafts.length) return console.log(current.rules.length ? `Nothing to approve: all ${current.rules.length} rules are approved.` : "Nothing to approve yet: the agent has not drafted any rules.");
     for (const r of drafts) {
       console.log(`\n${r.id} [${r.module}] ${r.text}\n  Source: ${r.source}\n  API proof: ${JSON.stringify(current.modules[r.module])}`);
       const question = r.source === "observed" ? "This only describes what the app does today. Is it CORRECT?" : "Approve?";
@@ -207,7 +210,7 @@ async function cases([action, ...args]: string[]) {
   } else if (action === "approve") {
     requireTerminal("Approving cases");
     const drafts = all.filter(c => !caseApproved(db, name, release, c));
-    if (!drafts.length) return console.log("No draft cases.");
+    if (!drafts.length) return console.log(all.length ? `Nothing to approve: all ${all.length} cases are approved.` : "Nothing to approve yet: there are no cases.");
     for (const c of drafts) {
       console.log(`\n${text(c)}`);
       if (await confirm(c.action ? `Approve, and allow "${c.action}" on every environment except production?` : "Approve?")) { approveCase(db, name, release, c); console.log("Approved."); }
@@ -321,12 +324,25 @@ async function checkComputer() {
   if (process.env.ANTHROPIC_API_KEY) console.log("note    ANTHROPIC_API_KEY is set. Claude Code may bill that key instead of using your subscription.");
 }
 
-function skill([agent = ""]: string[]) {
-  console.log(`Installed ${installSkill(agent)}\nStart a new Claude Code session and say, for example: "explore <project>" or "test this release for <project>".`);
-  console.log(`\nRecommended: add these rules to your Claude Code settings.json. They keep the agent away from passwords and approvals.\n${JSON.stringify(denyRules(), null, 2)}`);
+async function dashboard([action]: string[]) {
+  need(action === undefined || action === "stop", "Use: qa serve, or qa serve stop");
+  if (action === "stop") return console.log(await stopBackground() ? "Dashboard stopped." : "The dashboard was not running.");
+  const port = Number(flags.port ?? 4600);
+  need(Number.isInteger(port) && port > 0 && port < 65536, "--port must be a number, for example 4600.");
+  if (flags.foreground) {
+    await serve(openDb(), port);
+    return console.log(`Dashboard: http://127.0.0.1:${port}`);
+  }
+  const { url, started } = await startBackground(process.argv[1]!, port);
+  console.log(`Dashboard: ${url}\n${started ? "It runs in the background" : "It was already running"}. Stop it with: qa serve stop`);
 }
 
-const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, knowledge, rules, draft, run, report, plan, memory, browser, cases, case: testCase, doctor: checkComputer, "install-skill": skill };
+function skill([agent = ""]: string[]) {
+  console.log(`Installed ${installSkill(agent)}\nStart a new session of your agent and say, for example: "explore <project>" or "test this release for <project>".`);
+  if (agent === "claude") console.log(`\nRecommended: add these rules to your Claude Code settings.json. They keep the agent away from passwords and approvals.\n${JSON.stringify(denyRules(), null, 2)}`);
+}
+
+const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, knowledge, rules, draft, run, report, plan, memory, browser, cases, case: testCase, doctor: checkComputer, "install-skill": skill, serve: dashboard, guide: () => console.log(guide()) };
 
 try {
   const command = Object.hasOwn(COMMANDS, group) ? COMMANDS[group] : undefined;

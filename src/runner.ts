@@ -242,7 +242,7 @@ export async function checkCase(db: DatabaseSync, run: Run, id: string, target?:
 }
 
 /** Ends the open case. The status comes from the checks and the API calls. `blocked` never hides a check that failed. */
-export async function endCase(db: DatabaseSync, run: Run, blocked?: string): Promise<CaseResult> {
+export async function endCase(db: DatabaseSync, run: Run, blocked?: string, who = "Reported by the agent"): Promise<CaseResult> {
   const { c, attempt } = current(db, run);
   const rows = checkRows(db, run, c, attempt.attempt);
   const failed = rows.some(r => !r.matched);
@@ -256,7 +256,7 @@ export async function endCase(db: DatabaseSync, run: Run, blocked?: string): Pro
   const tell = (list: typeof rows) => list.map(r => `${what(r.check_id)}: expected ${r.expected}, found ${r.actual} in ${r.element}.`).join(" ");
   const folder = join(run.row.folder, "evidence");
   const [status, reason]: [Status, string] = failed ? ["FAIL", ""]
-    : blocked !== undefined ? ["BLOCKED", `Reported by the agent: ${blocked}`]
+    : blocked !== undefined ? ["BLOCKED", `${who}: ${blocked}`]
     : !api ? ["BLOCKED", "The browser closed before the API calls could be read."] : ["PASS", ""];
   const [judged] = judge(run.project.api_prefix, run.rules.modules[c.module], [{
     id: c.id, status, expected: c.expected, reason, actual: status === "BLOCKED" ? "" : tell(failed ? rows.filter(r => !r.matched) : rows), attempts: attempt.attempt, api: api ?? [],
@@ -305,8 +305,20 @@ export async function finishRun(db: DatabaseSync, run: Run): Promise<{ report: R
   return { report, summary: writeSummary(db, row) };
 }
 
+/** Ends the run now. Later commands for it are refused, because it is no longer active. */
+export async function stopRun(db: DatabaseSync, run: Run) {
+  if (openAttempt(db, run)) await endCase(db, run, "the run was stopped in the dashboard.", "Developer");
+  return finishRun(db, run);
+}
+
 /** What is done and what is left, for continuing in a new session. */
 export function status(db: DatabaseSync, run: Run) {
   const done = results(db, run);
-  return { open: openAttempt(db, run)?.c.id, cases: run.plan.cases.map(c => ({ id: c.id, role: c.role, status: done.get(c.id)?.status ?? "to do", reason: done.get(c.id)?.reason ?? "" })) };
+  const open = openAttempt(db, run);
+  const checked = db.prepare("SELECT check_id, matched FROM check_results WHERE run = ? AND case_id = ? ORDER BY attempt");
+  const checks = (c: TestCase) => {
+    const byId = new Map(checked.all(run.row.id, c.id).map(r => [r.check_id, Boolean(r.matched)]));
+    return c.checks.map(k => ({ what: k.what, matched: byId.get(k.id) }));
+  };
+  return { open: open?.c.id, actions: open?.attempt.actions.length ?? 0, cases: run.plan.cases.map(c => ({ id: c.id, expected: c.expected, checks: checks(c), role: c.role, status: done.get(c.id)?.status ?? "to do", reason: done.get(c.id)?.reason ?? "" })) };
 }

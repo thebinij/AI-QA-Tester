@@ -4,37 +4,61 @@ A QA tester for web apps that plugs into the AI agent you already use, such as C
 
 **The agent acts, the program decides.** The agent explores and clicks. AI-QA keeps the rules, checks the proof and gives the verdict.
 
-> **Status: early development.** Projects, rules, knowledge, memory, plans, test runs with video and verdicts, and the skill for Claude Code work. Replays and the dashboard are not built yet.
+> **Status: early version.** Everything below works and is tested on a small local app. It has had little use on real apps yet, so check its verdicts against the videos.
 
 ## Install
 
-Needs Node 24 or newer.
+Needs Node 24 or newer, and a coding agent such as Claude Code, Codex or opencode.
 
     git clone https://github.com/thebinij/AI-QA-Tester.git
     cd AI-QA-Tester
     npm install
     npx playwright-cli install-browser chromium
     npm install -g .
-    qa install-skill claude
+
+Then teach your agent, and check the computer:
+
+    qa install-skill claude       # or: codex, opencode
     qa doctor
 
-`qa install-skill` also prints permission rules for Claude Code. Add them: they keep the agent away from your test passwords and approvals. In a new Claude Code session you can then say "explore shop" or "test this release for shop".
+Any other agent that can run commands works too. Tell it: *run `qa guide` and follow it*.
 
-## Start a project
+For Claude Code, `qa install-skill` also prints permission rules. Add them: they keep the agent away from your test passwords and approvals.
+
+## Use
+
+**1. Create a project and store the test login**
 
     qa project add shop --env uat --url https://uat.example.com --roles admin
     qa secret set shop uat admin
-    qa knowledge add shop https://example.com/help/orders
-    qa project check shop
+
+If login fails, correct the field labels in `~/ai-qa/projects/shop/project.yaml`.
+
+**2. Open the dashboard**
+
+    qa serve
+
+It runs in the background at http://127.0.0.1:4600 and lists all projects and runs. Leave it open: it shows live runs, results with videos, and what is waiting for you, with the command to type. Stop it with `qa serve stop`.
+
+**3. Tell your agent what to do**, in any folder
+
+- "Explore the project shop"
+- "Test the release note ~/notes/release-2.html for shop"
+
+**4. Approve what it proposes**, in your own terminal
+
+    qa rules approve shop
+    qa cases approve shop release-2
+
+**5. Read the result** in the dashboard. Each run also has a `summary.html` that you can send together with its folder.
 
 | You want to | Command |
 |---|---|
 | Add a guide or spec (web page, HTML, Markdown, text, PDF, Word) | `qa knowledge add shop <url or file>` |
-| Search it | `qa knowledge search shop refund` |
 | See rules and which are approved | `qa rules show shop` |
-| Approve rules | `qa rules approve shop` |
 | Share or edit rules | `qa rules export shop rules.yaml`, then `qa rules import shop rules.yaml` |
-| Plan a release | `qa plan shop release-note.html` |
+| See what is waiting for you | `qa project check shop` |
+| Repeat the cases that did not pass | Tell your agent, or `qa run start shop release-2 --failed` |
 
 ## Rules
 
@@ -75,7 +99,7 @@ An agent looks at the app with `qa browser`, after the program has logged in:
 
 ## Test runs
 
-The agent writes cases, you approve them, and the program decides the result.
+The agent writes cases, you approve them, and the program decides the result. You do not need to type these commands yourself: this is what the agent does.
 
 ```json
 [{"id": "ORD-NEW", "role": "admin", "module": "orders", "action": "create", "rules": ["ORD-1"],
