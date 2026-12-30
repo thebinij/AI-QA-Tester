@@ -4,7 +4,7 @@ A QA tester for web apps that plugs into the AI agent you already use, such as C
 
 **The agent acts, the program decides.** The agent explores and clicks. AI-QA keeps the rules, checks the proof and gives the verdict.
 
-> **Status: early development.** Projects, rules, knowledge, memory, plans, the judge, reports and a read-only browser work. Test cases with video and verdicts, and the dashboard, are not built yet.
+> **Status: early development.** Projects, rules, knowledge, memory, plans, and test runs with video and verdicts work. The skill that teaches your agent to use them, replays and the dashboard are not built yet.
 
 ## Install
 
@@ -70,6 +70,37 @@ An agent looks at the app with `qa browser`, after the program has logged in:
 - Only simple page commands are accepted: no scripts, cookies or request mocking. Leaving the app's address closes the browser.
 - Not blocked: changes sent over WebSockets, and apps that change data on a GET request.
 
+## Test runs
+
+The agent writes cases, you approve them, and the program decides the result.
+
+```json
+[{"id": "ORD-NEW", "role": "admin", "module": "orders", "action": "create", "rules": ["ORD-1"],
+  "expected": "A new order is saved",
+  "checks": [
+    {"id": "saved", "what": "Email in the list", "after": "reload", "contains": "{{email}}"},
+    {"id": "count", "what": "Total", "changes_by": 1}]}]
+```
+
+    qa draft cases shop v2 cases.json       # the agent
+    qa cases approve shop v2                # you, in a terminal
+    qa run start shop v2
+    qa case start shop ORD-NEW
+    qa case before shop count e7            # the number before the change
+    qa browser shop uat admin fill e9 "{{email}}"
+    qa browser shop uat admin click e10
+    qa browser shop uat admin reload
+    qa case check shop saved e12            # the program reads the page and compares
+    qa case check shop count e7
+    qa case end shop
+    qa run finish shop                      # verdict and summary.html, with a video of each case
+
+- Checks: `equals`, `contains`, `absent` (reads the whole page) and `changes_by`. `{{email}}`, `{{name}}` and `{{unique}}` are test data made for the run.
+- `action` is the one kind of change you allow. Without it, the case cannot change data. The program opens writing for the whole case, so it does not stop a different change to the same app: watch the video. Production is always read-only.
+- `"kind": "validate"` is for forms that must be refused: the case fails if anything is sent.
+- No command accepts a status. A write passes only if the server confirmed it.
+- `needs` lists earlier cases that must pass first. A failed case can be tried once more, and then ends as `FLAKY` at best.
+
 ## Where your data lives
 
 - `~/ai-qa/`: projects, reports and the `qa.db` database. Set `AI_QA_HOME` to change it.
@@ -79,6 +110,6 @@ Text the agent reads goes to its AI provider. Do not add documents that may not 
 
 ## Develop
 
-    npm test        # about 70 seconds: it drives a real browser against a small local app
+    npm test        # about 4 minutes: it drives a real browser against a small local app
 
 MIT licensed.

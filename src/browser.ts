@@ -34,14 +34,24 @@ function playwright(s: Session, ...args: string[]): Promise<{ ok: boolean; out: 
   });
 }
 
-/** Aborts every request that could change data, in all tabs, until the browser closes. */
-const blockWrites = (allowed: string[]) => `async page => {
+/** Runs in the browser tool, once per browser. Aborts requests that could change data unless `writes` is on, and logs API calls for the open case. */
+const guard = (allowed: string[]) => `async page => {
   const allowed = ${JSON.stringify(allowed.map(pathPattern))}.map(p => new RegExp("^" + p + "(/|$)"));
-  await page.context().route("**/*", route => {
+  const pathOf = request => request.url().replace(/^[a-z]+:\\/\\/[^/]*/i, "").replace(/[?#].*/, "");
+  const reads = ["GET", "HEAD", "OPTIONS"];
+  const context = page.context();
+  const state = context.aiQa = { writes: false, calls: [] };
+  await context.route("**/*", route => {
     const request = route.request();
-    const path = request.url().replace(/^[a-z]+:\\/\\/[^/]*/i, "").replace(/[?#].*/, "");
-    return ["GET", "HEAD", "OPTIONS"].includes(request.method()) || allowed.some(p => p.test(path)) ? route.fallback() : route.abort();
+    return state.writes || reads.includes(request.method()) || allowed.some(p => p.test(pathOf(request))) ? route.fallback() : route.abort();
   });
+  const log = (request, status, fromWorker) => {
+    const load = request.resourceType() === "document" && !request.serviceWorker() && request.frame().parentFrame() === null;
+    if (load || !reads.includes(request.method()) || ["xhr", "fetch", "eventsource"].includes(request.resourceType()))
+      state.calls.push({ line: request.method() + " " + status + " " + pathOf(request), load, fromWorker, byWorker: Boolean(request.serviceWorker()) });
+  };
+  context.on("response", r => log(r.request(), r.status(), r.fromServiceWorker()));
+  context.on("requestfailed", r => log(r, 0, false));
 }`;
 
 /** Opens a browser and logs in. The password goes neither to the agent nor on a command line. */
@@ -73,7 +83,7 @@ export async function openBrowser(s: Session) {
       await page.waitForLoadState("load");
       if (await field.isVisible()) throw new Error("The login form came back.");
     }`);
-    await step("Write requests could not be blocked.", "run-code", blockWrites(project.session_api ?? []));
+    await step("Write requests could not be blocked.", "run-code", guard(project.session_api ?? []));
   } catch (e) {
     await closeBrowser(s);
     throw e;
@@ -129,3 +139,71 @@ export async function browse(s: Session, command: string, args: string[]): Promi
   if (!ok) throw new UserError(out);
   return out;
 }
+
+export type Call = { line: string; load: boolean };
+
+/** Runs our own code in the browser tool and returns its JSON result, or undefined if there is no open browser. */
+async function run<T>(s: Session, code: string): Promise<T | undefined> {
+  if (!existsSync(folder(s))) return undefined;
+  const { ok, out } = await playwright(s, "--raw", "run-code", code);
+  return ok && out ? JSON.parse(out) as T : undefined;
+}
+
+/** Starts a case on its page: a fresh call log, then video. Writes stay blocked unless the case has one. */
+export async function startCase(s: Session, page: string, writes: boolean, video?: string) {
+  if (!await run(s, "async page => Boolean(page.context().aiQa)")) await openBrowser(s);
+  if (video) {
+    const { ok, out } = await playwright(s, "video-start", video, "--size=960x540", "--fps=8");
+    need(ok, `The video did not start.\n${out}`);
+  }
+  await run(s, `async page => { Object.assign(page.context().aiQa, { writes: ${writes}, calls: [] }); return true; }`);
+  await browse(s, "goto", [page]);
+}
+
+/** API calls since the case started, in order. A worker that only passed a request on is not a mock. */
+export async function caseCalls(s: Session): Promise<Call[] | undefined> {
+  const calls = await run<(Call & { fromWorker: boolean; byWorker: boolean })[]>(s, `async page => {
+    await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
+    return page.context().aiQa?.calls ?? null;
+  }`);
+  const key = (line: string) => line.replace(/ \d+ /, " ");
+  const passedOn = new Set(calls?.filter(c => c.byWorker).map(c => key(c.line)));
+  return calls?.filter(c => !(c.fromWorker && passedOn.has(key(c.line))))
+    .map(({ line, load, fromWorker }) => ({ line: fromWorker ? `${line} [service-worker]` : line, load }));
+}
+
+/** Blocks writes again, stops the video and returns the calls. Undefined if the browser is gone. */
+export async function endCase(s: Session, video: boolean): Promise<string[] | undefined> {
+  const calls = await caseCalls(s);
+  await run(s, "async page => { page.context().aiQa.writes = false; return true; }");
+  if (video && existsSync(folder(s))) await playwright(s, "video-stop");
+  return calls?.filter(c => !c.load).map(c => c.line);
+}
+
+export type Reading = { text: string; element: string; page: string };
+
+/** Reads what a person sees in one element. Hidden elements are refused. */
+export async function readElement(s: Session, target: string): Promise<Reading> {
+  need(target.trim(), "Say which element to read.");
+  await stayInside(s);
+  const { ok, out } = await playwright(s, "--raw", "eval", "--", `e => ({
+    visible: e.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    text: e.tagName === "SELECT" ? [...e.selectedOptions].map(o => o.text).join(", ") : /^(INPUT|TEXTAREA)$/.test(e.tagName) ? e.value : e.innerText,
+    element: e.tagName.toLowerCase() + (e.getAttribute("aria-label") ? " " + JSON.stringify(e.getAttribute("aria-label")) : e.id ? "#" + e.id : ""),
+    page: location.pathname
+  })`, target);
+  need(ok, `Cannot read that element. If the value is missing from the page, point at the list or area where it should be.\n${out}`);
+  const { visible, text, element, page } = JSON.parse(out);
+  need(visible, "That element is not visible.");
+  return { text: text ?? "", element, page };
+}
+
+/** Lets the page finish loading, so a value is not called absent too early. */
+export const settle = (s: Session) =>
+  run(s, `async page => { await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {}); await page.waitForTimeout(500); return true; }`);
+
+export const screenshot = async (s: Session, path: string) => { if (existsSync(folder(s))) await playwright(s, "screenshot", `--filename=${path}`); };
+export const videoChapter = (s: Session, title: string) => playwright(s, "video-chapter", "--", title);
+/** The password if the page showed it, for comparing only. Never store or print the result. */
+export const withPassword = (s: Session, text: string) =>
+  text.replaceAll(`<secret>${PASSWORD}</secret>`, () => getSecrets(s.project.name, s.env)[s.role]?.password ?? "");

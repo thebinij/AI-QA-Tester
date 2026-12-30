@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { browse, closeBrowser, openBrowser } from "./browser.ts";
+import { closeBrowser, openBrowser } from "./browser.ts";
+import { approveCase, caseApproved, draftCases, loadCases, testData } from "./cases.ts";
 import { openDb } from "./db.ts";
 import { addSource, listSources, refreshSources, search } from "./knowledge.ts";
 import { readMemory, saveMemory } from "./memory.ts";
@@ -10,10 +11,11 @@ import { makePlan } from "./plan.ts";
 import { addProject, loadProject, missingRoles } from "./projects.ts";
 import { linkRelease } from "./releases.ts";
 import { addDraft, approveRule, diffRules, loadRules, parseRules, replaceRules, ruleApproved, rulesText } from "./rules.ts";
+import { act, activeRun, checkCase, endCase, finishRun, needNoOpenCase, readBefore, startCase, startRun, status } from "./runner.ts";
 import { importRun, listRuns, writeSummary } from "./runs.ts";
 import { setSecret } from "./secrets.ts";
 import { ask, confirm, requireTerminal } from "./terminal.ts";
-import { need, UserError } from "./types.ts";
+import { need, UserError, type CaseResult } from "./types.ts";
 
 const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
 
@@ -29,6 +31,7 @@ const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
   qa rules show | approve <project>
   qa rules export <project> <file>
   qa rules import <project> <file>
+  qa cases show | approve <project> <release>
   qa memory show <project> [module ...]
   qa plan <project> <release-note.html>
 
@@ -40,7 +43,14 @@ For the agent:
   qa browser <project> <env> <role> open | close          log in, read-only
   qa browser <project> <env> <role> <command> [args]      snapshot, click, fill ... ("--" before text starting with -)
   qa draft rules <project> <file>
-  qa draft memory <project> <module | app> <file>`;
+  qa draft memory <project> <module | app> <file>
+  qa draft cases <project> <release> <file>
+  qa run start <project> <release> [--env uat] [--cases A,B | --failed] [--minutes 60] [--note release-note.html]
+  qa run status | finish <project>
+  qa case start <project> <case>
+  qa case before | check <project> <check> [element]      the program reads the page and compares
+  qa case end <project>
+  qa case block <project> <reason>                        it cannot continue`;
 
 /** A mistyped option is the user's to fix, so no stack trace. */
 const parseFlags: typeof parseArgs = config => {
@@ -56,7 +66,7 @@ const { values: flags, positionals } = parseFlags({
   allowPositionals: true,
   options: {
     env: { type: "string" }, url: { type: "string" }, roles: { type: "string" }, id: { type: "string" }, title: { type: "string" },
-    kind: { type: "string" }, modules: { type: "string" }, note: { type: "string" }, help: { type: "boolean", short: "h" },
+    kind: { type: "string" }, modules: { type: "string" }, note: { type: "string" }, cases: { type: "string" }, failed: { type: "boolean" }, minutes: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 });
 const [group = "", ...rest] = positionals;
@@ -175,14 +185,57 @@ function draft([kind, ...args]: string[]) {
   } else if (kind === "memory") {
     const [module, file] = take(more, "module | app", "file") as [string, string];
     console.log(`Saved ${saveMemory(openDb(), p, module, readFile(file))}`);
-  } else throw new UserError("Use: qa draft rules | memory");
+  } else if (kind === "cases") {
+    const [release, file] = take(more, "release", "file") as [string, string];
+    console.log(`Saved ${draftCases(p, loadRules(name), release, readFile(file)).join(", ")}\nThe developer approves with: qa cases approve ${name} ${release}`);
+  } else throw new UserError("Use: qa draft rules | memory | cases");
 }
 
-function run([action, ...args]: string[]) {
-  const [name, ...more] = take(args, "project") as [string, ...string[]];
-  loadProject(name);
+async function cases([action, ...args]: string[]) {
+  const [name, release] = take(args, "project", "release") as [string, string];
   const db = openDb();
-  if (action === "list") {
+  const p = loadProject(name);
+  const all = loadCases(p, loadRules(name), release);
+  const text = (c: (typeof all)[number]) => `${c.id} [${c.module}, ${c.role}] ${c.expected}\n  ${c.action ? `WRITES DATA: ${c.action}` : "Read-only"}. Rules: ${c.rules.join(", ")}` +
+    c.checks.map(({ id, what, ...rest }) => `\n  Check ${id}: ${what} ${JSON.stringify(rest)}`).join("") + (c.checks.length ? "" : "\n  No checks: it cannot pass.");
+  if (action === "show") {
+    for (const c of all) console.log(`${caseApproved(db, name, release, c) ? "APPROVED" : "DRAFT   "} ${text(c)}`);
+  } else if (action === "approve") {
+    requireTerminal("Approving cases");
+    const drafts = all.filter(c => !caseApproved(db, name, release, c));
+    if (!drafts.length) return console.log("No draft cases.");
+    for (const c of drafts) {
+      console.log(`\n${text(c)}`);
+      if (await confirm(c.action ? `Approve, and allow "${c.action}" on every environment except production?` : "Approve?")) { approveCase(db, name, release, c); console.log("Approved."); }
+      else console.log("Left as draft.");
+    }
+  } else throw new UserError("Use: qa cases show | approve");
+}
+
+async function run([action, ...args]: string[]) {
+  const [name, ...more] = take(args, "project") as [string, ...string[]];
+  const p = loadProject(name);
+  const db = openDb();
+  if (action === "start") {
+    const [release] = take(more, "release") as [string];
+    const envs = Object.keys(p.environments);
+    need(flags.env || envs.length === 1, `Add --env ${envs.join(" or ")}.`);
+    const minutes = Number(flags.minutes ?? 60);
+    const note = flags.note && readFile(flags.note);
+    const started = startRun(db, p, release, flags.env ?? envs[0]!, { cases: list(flags.cases), failed: flags.failed, minutes });
+    if (note) linkRelease(db, name, note, release);
+    console.log(`Started ${started.row.run_id} on ${started.row.environment}.\nTest data: ${Object.entries(testData(started.plan.stamp)).map(([k, v]) => `{{${k}}} = ${v}`).join(", ")}`);
+    for (const c of status(db, started).cases) console.log(`  ${c.id} (${c.role})`);
+  } else if (action === "status") {
+    const active = activeRun(db, name, flags.env);
+    const { open, cases } = status(db, active);
+    console.log(`${active.row.run_id} ${active.row.release_id} on ${active.row.environment}${open ? `, open case: ${open}` : ""}`);
+    for (const c of cases) console.log(`  ${c.id} (${c.role}): ${c.status}${c.reason ? `. ${c.reason}` : ""}`);
+  } else if (action === "finish") {
+    const { report, summary } = await finishRun(db, activeRun(db, name, flags.env));
+    for (const c of report.cases) console.log(`${c.status}  ${c.id}  ${c.actual || c.reason}`);
+    console.log(`${report.cleanup_status}\n${report.verdict}\n${summary}`);
+  } else if (action === "list") {
     for (const r of listRuns(db, name)) console.log(`${r.run_id}  ${r.environment}  ${r.release_id}  ${r.verdict}`);
   } else if (action === "import") {
     const note = flags.note && readFile(flags.note);
@@ -191,7 +244,7 @@ function run([action, ...args]: string[]) {
       if (note) linkRelease(db, name, note, report.release_id);
       console.log(`Imported ${report.run_id} ${report.release_id}: ${report.cases.length} cases, ${report.verdict}`);
     }
-  } else throw new UserError("Use: qa run list | import");
+  } else throw new UserError("Use: qa run start | status | finish | list | import");
 }
 
 function report(args: string[]) {
@@ -223,16 +276,40 @@ async function browser(args: string[]) {
   need(Object.hasOwn(project.environments, env), `Unknown environment ${env}.`);
   need(project.roles.includes(role), `Unknown role ${role}. Known: ${project.roles.join(", ")}`);
   const session = { project, env, role };
+  const db = openDb();
+  if (command === "open" || command === "close") needNoOpenCase(db, session);
   if (command === "open") {
     await openBrowser(session);
     console.log(`Logged in as ${role}. Requests that change data are blocked.`);
   } else if (command === "close") {
     await closeBrowser(session);
     console.log("Closed.");
-  } else console.log(await browse(session, command, more));
+  } else console.log(await act(db, session, command, more));
 }
 
-const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, knowledge, rules, draft, run, report, plan, memory, browser };
+async function testCase([action, ...args]: string[]) {
+  const [name, ...more] = take(args, "project") as [string, ...string[]];
+  const db = openDb();
+  const active = activeRun(db, name, flags.env);
+  const show = (r: CaseResult) => console.log(`${r.id}: ${r.status}${r.confidence ? ` (${r.confidence} confidence)` : ""}. ${r.actual || r.reason}`);
+  if (action === "start") {
+    const { result, case: c } = await startCase(db, active, take(more, "case")[0]!);
+    if (result) return show(result);
+    console.log(`Open: ${c!.id} as ${c!.role}. ${c!.expected}\n${c!.action ? `Allowed to: ${c!.action}` : "Read-only."}`);
+    for (const { id, what, ...rest } of c!.checks) console.log(`  ${id}: ${what} ${JSON.stringify(rest)}`);
+  } else if (action === "before") {
+    const [check, target] = take(more, "check", "element") as [string, string];
+    console.log(`Before: ${await readBefore(db, active, check, target)}`);
+  } else if (action === "check") {
+    const [check, target] = take(more, "check") as [string, string?];
+    const r = await checkCase(db, active, check, target);
+    console.log(`${r.matched ? "Matched" : "NOT matched"}: expected ${r.expected}, found ${r.actual} in ${r.element}`);
+  } else if (action === "end") show(await endCase(db, active));
+  else if (action === "block") show(await endCase(db, active, take(more, "reason").join(" ")));
+  else throw new UserError("Use: qa case start | before | check | end | block");
+}
+
+const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, knowledge, rules, draft, run, report, plan, memory, browser, cases, case: testCase };
 
 try {
   const command = Object.hasOwn(COMMANDS, group) ? COMMANDS[group] : undefined;
