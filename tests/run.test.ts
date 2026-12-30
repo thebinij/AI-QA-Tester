@@ -7,9 +7,10 @@ import { closeBrowser } from "../src/browser.ts";
 import { approveCase, draftCases, loadCases, type TestCase } from "../src/cases.ts";
 import { openDb } from "../src/db.ts";
 import { addProject, approveSettings, loadProject, type Project } from "../src/projects.ts";
-import { approveRule, loadRules, replaceRules } from "../src/rules.ts";
-import { act, activeRun, checkCase, endCase, finishRun, needNoOpenCase, readBefore, startCase, startRun, type Run } from "../src/runner.ts";
+import { loadRules, replaceRules } from "../src/rules.ts";
+import { act, activeRun, checkCase, endCase, finishRun, needNoOpenCase, readBefore, repeatCase, startCase, startRun, type Run } from "../src/runner.ts";
 import { setSecret } from "../src/secrets.ts";
+import { listWays } from "../src/ways.ts";
 import { startShop } from "./shop.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "ai-qa-run-"));
@@ -29,12 +30,10 @@ modules:
   orders: {page: /orders, api: [/orders]}
 rules:
   - {id: ORD-1, module: orders, text: Orders are saved., source: owner}
-  - {id: ORD-2, module: orders, text: Not approved., source: owner}
+  - {id: ORD-2, module: orders, text: Has a title., source: observed}
 `);
   p = loadProject("store");
   approveSettings(db, p, "uat");
-  const rules = loadRules("store");
-  approveRule(db, "store", rules, rules.rules[0]!);
 });
 after(async () => { await closeBrowser({ project: p, env: "uat", role: "admin" }); shop.close(); db.close(); rmSync(tmp, { recursive: true, force: true }); });
 
@@ -163,21 +162,20 @@ test("run: a worker that passes requests on is not a mock", async () => {
 
 test("run: approval, blocking and unfinished cases", async () => {
   const check = [{ id: "c", what: "Title", equals: "Orders" }];
-  const draft = begin([kase("DRAFT", { checks: check })], false);
+  const draft = begin([kase("DRAFT", { action: "create", checks: check })], false);
   assert.match((await startCase(db, draft, "DRAFT")).result!.reason, /not approved/);
   assert.equal((await finishRun(db, draft)).report.cases[0]!.status, "NEEDS_CLARIFICATION");
 
-  const run = begin([kase("RULE", { rules: ["ORD-2"], checks: check }), kase("NONE"), kase("STUCK", { checks: check }), kase("LATER", { checks: check })]);
-  assert.match((await startCase(db, run, "RULE")).result!.reason, /ORD-2 is not approved/);
+  const run = begin([kase("NONE"), kase("STUCK", { checks: check }), kase("LATER", { checks: check })]);
   assert.match((await startCase(db, run, "NONE")).result!.reason, /no checks/);
   await startCase(db, run, "STUCK");
   await assert.rejects(startCase(db, run, "LATER"), /STUCK is still open/);
   await assert.rejects(finishRun(db, run), /STUCK is still open/);
   assert.equal((await endCase(db, run, "the page is empty")).status, "BLOCKED");
   const { report } = await finishRun(db, run);
-  assert.deepEqual(report.cases.map(c => c.status), ["NEEDS_CLARIFICATION", "NEEDS_CLARIFICATION", "BLOCKED", "NOT_RUN"]);
+  assert.deepEqual(report.cases.map(c => c.status), ["NEEDS_CLARIFICATION", "BLOCKED", "NOT_RUN"]);
   const again = startRun(db, p, run.row.release_id, "uat", { failed: true });
-  assert.equal(again.plan.cases.length, 4);
+  assert.equal(again.plan.cases.length, 3);
   await finishRun(db, again);
   assert.ok(existsSync(join(again.row.folder, "summary.html")));
 });
@@ -199,4 +197,76 @@ test("run: a setting changed during a case stops the testing, but not the ending
   } finally {
     writeFileSync(file, before);
   }
+});
+
+test("run: a case that only reads needs no approval, and a rule only seen in the app gives low confidence", async () => {
+  const run = begin([kase("SEEN", { rules: ["ORD-2"], checks: [{ id: "c", what: "Title", equals: "Orders" }] })], false);
+  await startCase(db, run, "SEEN");
+  await checkCase(db, run, "c", "role=heading");
+  const result = await endCase(db, run);
+  assert.deepEqual([result.status, result.confidence], ["PASS", "low"], JSON.stringify(result));
+  await finishRun(db, run);
+});
+
+test("run: what worked is repeated with new data, until a step no longer works", async () => {
+  const cases = [kase("WAY", { action: "create", checks: [
+    { id: "count", what: "Total", changes_by: 1 }, { id: "saved", what: "Email in the list", after: "reload", contains: "{{email}}" }] })];
+  const reference = async (what: RegExp) => what.exec(await use("snapshot"))![1]!;
+  const first = begin(cases);
+  await startCase(db, first, "WAY");
+  await assert.rejects(repeatCase(db, first), /No proven way/);
+  await readBefore(db, first, "count", total);
+  await assert.rejects(use("click", button("Nothing")));
+  await use("fill", await reference(/textbox "Customer email"[^\n]*\[ref=(\w+)\]/), "{{email}}");
+  await use("click", await reference(/button "Add order"[^\n]*\[ref=(\w+)\]/));
+  await use("reload");
+  await checkCase(db, first, "count", total);
+  await checkCase(db, first, "saved", list);
+  assert.equal((await endCase(db, first)).status, "PASS");
+  await finishRun(db, first);
+  const way = () => listWays(db, "store").find(w => w.case_id === "WAY")!;
+  assert.deepEqual(way().steps.map(x => x.slice(0, 2).join(" ")), ["before count", "browser fill", "browser click", "browser reload", "check count", "check saved"]);
+  assert.match(way().steps[1]!.join(" "), /getByRole\('textbox'.*\{\{email\}\}$/);
+
+  const count = shop.orders.length;
+  const second = begin(cases);
+  assert.notEqual(second.plan.stamp, first.plan.stamp);
+  await startCase(db, second, "WAY");
+  assert.match((await repeatCase(db, second)).join("\n"), /Matched count[\s\S]*Matched saved/);
+  await assert.rejects(repeatCase(db, second), /Go on by yourself/);
+  assert.equal((await endCase(db, second)).status, "PASS");
+  assert.equal(shop.orders.length, count + 1);
+  assert.equal(way().worked, 2);
+  await finishRun(db, second);
+
+  // the button got another name
+  db.prepare("UPDATE ways SET steps = replace(steps, 'Add order', 'Save order') WHERE case_id = 'WAY'").run();
+  const third = begin(cases);
+  await startCase(db, third, "WAY");
+  await assert.rejects(repeatCase(db, third), /Step 3 of 6 no longer works[\s\S]*Save order/);
+  assert.equal(way().broken, true);
+  await use("click", button("Add order"));
+  await use("reload");
+  await checkCase(db, third, "count", total);
+  await checkCase(db, third, "saved", list);
+  assert.equal((await endCase(db, third)).status, "PASS");
+  assert.deepEqual([way().broken, way().steps[2]], [false, ["browser", "click", button("Add order")]]);
+  await finishRun(db, third);
+});
+
+test("run: a repeated case still fails when the app is wrong", async () => {
+  const cases = [kase("BUG", { checks: [{ id: "c", what: "First order", contains: "first@example.com" }] })];
+  const run = begin(cases);
+  await startCase(db, run, "BUG");
+  await checkCase(db, run, "c", list);
+  assert.equal((await endCase(db, run)).status, "PASS");
+  await finishRun(db, run);
+  const kept = shop.orders.splice(0);
+  try {
+    const next = begin(cases);
+    await startCase(db, next, "BUG");
+    assert.match((await repeatCase(db, next)).join(), /NOT matched/);
+    assert.equal((await endCase(db, next)).status, "FAIL");
+    await finishRun(db, next);
+  } finally { shop.orders.push(...kept); }
 });

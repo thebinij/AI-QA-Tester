@@ -19,7 +19,9 @@ import { makePlan } from "../src/plan.ts";
 import { addProject, approveSettings, loadProject, missingRoles, needSettings, type Project } from "../src/projects.ts";
 import { earlierRuns, linkRelease } from "../src/releases.ts";
 import { changes, dropOldVideos, prunePassed, render } from "../src/report.ts";
-import { addDraft, approveRule, diffRules, loadRules, parseRules, replaceRules, ruleApproved } from "../src/rules.ts";
+import { brief } from "../src/brief.ts";
+import { addDraft, diffRules, loadRules, parseRules, replaceRules } from "../src/rules.ts";
+import { breakWay, knownWay, listWays, saveWay } from "../src/ways.ts";
 import { importRun, listRuns, loadRun } from "../src/runs.ts";
 import { setSecret } from "../src/secrets.ts";
 import type { CaseResult, Report } from "../src/types.ts";
@@ -86,32 +88,67 @@ test("rules: strict file with the line at fault", () => {
   assert.throws(() => parseRules(RULES.replace("owner, 2026-01-01", "trust me")), /source/);
 });
 
-test("rules: an approval ends when the rule or its proof changes", () => {
+test("rules: grow without approval, and the developer's word counts most", () => {
   const name = newProject();
-  replaceRules(name, RULES);
-  const ok = () => { const r = loadRules(name); return ruleApproved(db, name, r, r.rules[0]!); };
-  assert.equal(ok(), false);
-  const rules = loadRules(name);
-  approveRule(db, name, rules, rules.rules[0]!);
-  assert.equal(ok(), true);
-  replaceRules(name, "# a comment\n" + RULES);
-  assert.equal(ok(), true);
-  replaceRules(name, RULES.replace("optional", "required"));
-  assert.equal(ok(), false);
-  replaceRules(name, RULES.replace("[/orders]", "[/]"));
-  assert.equal(ok(), false);
+  replaceRules(name, "# my note\n" + RULES);
+  const add = (text: string) => addDraft(db, name, text);
+  const from = (source: string, text = "optional") => RULES.replace("owner, 2026-01-01", source).replace("optional", text);
+  const seen = from("observed").replace("ORD-1", "ORD-2");
+  assert.deepEqual(add(seen), ["rule ORD-2"]);
+  assert.deepEqual(add(seen), []);
+  assert.match(add(from("release note v2", "required").replace("ORD-1", "ORD-2")).join(), /^rule ORD-2, changed from: .*optional/);
+  assert.throws(() => add(seen), /counts more than "observed"/);
+  assert.throws(() => add(from("release note v2", "required")), /Ask the developer/);
+  assert.match(add(from("owner", "required")).join(), /^rule ORD-1, changed/);
+  assert.deepEqual(add(from("owner", "required").replace("[/orders]", "[/orders, /baskets]")), ["module orders, changed"]);
+  const { rules, modules } = loadRules(name);
+  assert.deepEqual([rules.map(r => r.id), modules.orders!.api], [["ORD-1", "ORD-2"], ["/orders", "/baskets"]]);
+  assert.match(rules[0]!.text, /required/);
+  const old = db.prepare("SELECT body FROM memory_history WHERE project = ? AND file = 'rules.yaml' ORDER BY id").all(name);
+  assert.equal(old.length, 4);
+  assert.match(old[0]!.body as string, /^# my note/);
+  assert.match(diffRules(parseRules(RULES), parseRules(RULES.replace("optional", "required"))).join(), /^~ rule ORD-1/);
+
+  db.prepare("INSERT INTO runs (project, environment, release_id, run_id, folder, status, details) VALUES (?, 'uat', 'r', 'run-1', 'f', 'running', '{}')").run(name);
+  assert.throws(() => add(from("owner", "never needed")), /A run is active/);
+  db.prepare("DELETE FROM runs WHERE project = ?").run(name);
 });
 
-test("rules: drafts only add, and imports show what changes", () => {
+test("ways: only steps that can be repeated safely are kept", () => {
   const name = newProject();
-  replaceRules(name, RULES);
-  const draft = RULES.replace("ORD-1", "ORD-2").replace("owner, 2026-01-01", "observed");
-  assert.deepEqual(addDraft(name, draft), ["rule ORD-2"]);
-  assert.deepEqual(addDraft(name, draft), []);
-  assert.throws(() => addDraft(name, RULES.replace("optional", "required")), /already exists/);
-  assert.throws(() => addDraft(name, RULES.replace("[/orders]", "[/]")), /Only the developer/);
-  assert.equal(loadRules(name).rules.length, 2);
-  assert.match(diffRules(parseRules(RULES), parseRules(RULES.replace("optional", "required"))).join(), /^~ rule ORD-1/);
+  const c = { id: "A", role: "admin", module: "orders", expected: "e", rules: ["ORD-1"], checks: [{ id: "c", what: "w", equals: "x" }] };
+  const save = (steps: string[][], extra: object = {}) => saveWay(db, name, { ...c, ...extra }, steps);
+  const long = [["browser", "click", "getByRole('link').first()"], ["browser", "reload"], ["check", "c", "getByText('x')"]], short = long.slice(1);
+  save([["browser", "click", "f1e12"]]);
+  assert.equal(knownWay(db, name, c), undefined);
+  save(long, { id: "DEL", action: "delete" });
+  assert.equal(knownWay(db, name, { ...c, id: "DEL", action: "delete" }), undefined);
+  save(long);
+  save(short);
+  save(long);
+  save(short);
+  assert.deepEqual(knownWay(db, name, c), short);
+  assert.equal(listWays(db, name)[0]!.worked, 2);
+  assert.equal(knownWay(db, name, { ...c, expected: "other" }), undefined);
+  breakWay(db, name, c);
+  assert.equal(knownWay(db, name, c), undefined);
+  save(long);
+  assert.deepEqual(knownWay(db, name, c), long);
+});
+
+test("brief: notes, rules and ways of a module, and what others say about it", () => {
+  const name = newProject(), p = loadProject(name);
+  replaceRules(name, RULES.replace("rules:\n", "  bills: {api: [/bills]}\nrules:\n") + "  - {id: BIL-1, module: bills, text: Bills are numbered., source: observed}\n");
+  addFact(db, p, "orders", "Steps", "Press New to add an order", "app");
+  addFact(db, p, "bills", "Steps", "A bill is made from [[orders]]", "app");
+  addFact(db, p, "bills", "Traps", "Bills load slowly", "owner");
+  const text = brief(db, p, ["orders"]);
+  for (const part of [/Press New/, /# Linked modules\n- bills: A bill is made from/, /ORD-1 \[orders\]/]) assert.match(text, part);
+  assert.doesNotMatch(text, /load slowly|BIL-1/);
+  assert.throws(() => fixFact(db, p, "bills", "load slowly", "Bills load fast"), /The developer said this/);
+  fixFact(db, p, "bills", "load slowly", "Bills load fast", "owner");
+  addFact(db, p, "bills", "Steps", "Then see [[nothing]]", "app");
+  assert.match(reviewMemory(p).join("\n"), /links to nothing/);
 });
 
 test("judge: only the module's own successful writes prove a write", () => {
@@ -177,7 +214,7 @@ test("database: a file from the first version opens with its data", () => {
   const path = join(tmp, "old.db");
   openDb(path).close();
   const old = new DatabaseSync(path);
-  old.exec("DROP TABLE check_results; DROP TABLE case_attempts; DROP INDEX one_running; ALTER TABLE runs DROP COLUMN plan; PRAGMA user_version = 1");
+  old.exec("DROP TABLE ways; DROP TABLE check_results; DROP TABLE case_attempts; DROP INDEX one_running; ALTER TABLE runs DROP COLUMN plan; PRAGMA user_version = 1");
   old.exec("INSERT INTO projects VALUES ('p', 't'); INSERT INTO runs (project, environment, release_id, run_id, folder, status, details) VALUES ('p', 'uat', 'r', 'run-1', 'f', 'done', '{}')");
   old.close();
   const next = openDb(path);
@@ -199,8 +236,8 @@ test("report: escaping and video cleanup", () => {
   assert.match(render(r), /&lt;b&gt;/);
   assert.ok(render(r).indexOf('id="B"') < render(r).indexOf('id="A"'), "failed cases come first");
   assert.match(render({ ...r, gaps: ["<i>"] }), /Gap: &lt;i&gt;/);
-  assert.deepEqual(changes(r, report([kase("A", "FAIL")])), ["A: FAIL, now PASS", "B: new, FAIL"]);
-  assert.match(render(r, report([kase("A", "FAIL")])), /A: FAIL, now PASS/);
+  assert.deepEqual(changes(r, report([kase("A", "FAIL")])), ["A: Failed, now Passed", "B: new, Failed"]);
+  assert.match(render(r, report([kase("A", "FAIL")])), /A: Failed, now Passed/);
   prunePassed(r, join(runs, "new"));
   assert.deepEqual(r.cases.map(c => c.evidence), [["evidence/A.png"], ["evidence/B.webm"]]);
   dropOldVideos(r, join(runs, "new"));
@@ -361,7 +398,7 @@ test("skill: installs, and its examples are valid", () => {
   assert.match(skill, /^---\nname: ai-qa\ndescription: /);
   const example = (kind: string) => new RegExp("```" + kind + "\\n([\\s\\S]*?)```").exec(skill)![1]!;
   const name = newProject();
-  addDraft(name, example("yaml"));
+  addDraft(db, name, example("yaml"));
   draftCases(loadProject(name), loadRules(name), "v1", example("json"));
   saveMemory(db, loadProject(name), "orders", example("markdown"));
   const help = spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), "--help"], { encoding: "utf8" }).stdout;
@@ -377,12 +414,12 @@ test("command line: decisions are refused without a terminal", () => {
   replaceRules(name, RULES);
   draftCases(loadProject(name), loadRules(name), "v1", "[]");
   const qa = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), ...args], { encoding: "utf8", input: "yes\nyes\n" });
-  for (const args of [["rules", "approve", name], ["cases", "approve", name, "v1"], ["rules", "import", name, file("r.yaml", RULES)], ["secret", "set", name, "uat", "admin"], ["project", "remove", name], ["project", "approve", name]]) {
+  for (const args of [["cases", "approve", name, "v1"], ["rules", "import", name, file("r.yaml", RULES)], ["secret", "set", name, "uat", "admin"], ["project", "remove", name], ["project", "approve", name]]) {
     const { status, stderr } = qa(...args);
     assert.equal(status, 1);
     assert.match(stderr, /by a person, in a terminal/);
   }
-  assert.match(qa("rules", "show", name).stdout, /^DRAFT +ORD-1/);
+  assert.match(qa("rules", "show", name).stdout, /^ORD-1 \[orders\]/);
   assert.equal(qa("project", "check", name).status, 1);
   assert.match(qa("run", "list", name).stdout, /No runs yet/);
   assert.match(qa("--version").stdout, /^\d+\.\d+\.\d+/);

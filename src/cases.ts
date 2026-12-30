@@ -28,6 +28,9 @@ export const fillIn = (text: string, data: Record<string, string>) => text.repla
   return data[key]!;
 });
 
+/** The reverse of fillIn, for keeping a step that also works with the next run's data. */
+export const takeOut = (text: string, data: Record<string, string>) => Object.entries(data).reduce((t, [key, value]) => t.replaceAll(value, `{{${key}}}`), text);
+
 function readList(text: string): TestCase[] {
   let list: unknown;
   try { list = JSON.parse(text); } catch (e) { throw new UserError(`cases: ${(e as Error).message}`); }
@@ -82,7 +85,7 @@ export function loadCases(project: Project, rules: Rules, release: string): Test
   return parseCases(readFileSync(path, "utf8"), project, rules);
 }
 
-/** Adds cases, or replaces those with the same id. A changed case loses its approval, because its hash changes. */
+/** Adds cases, or replaces those with the same id. A case that changes data loses its approval if it is edited, because its hash changes. */
 export function draftCases(project: Project, rules: Rules, release: string, text: string): string[] {
   const path = file(project.name, release);
   const all = new Map((existsSync(path) ? loadCases(project, rules, release) : []).map(c => [c.id, c]));
@@ -98,3 +101,5 @@ export function draftCases(project: Project, rules: Rules, release: string, text
 /** Approving a case also allows its one write, outside production. */
 export const approveCase = (db: DatabaseSync, project: string, release: string, c: TestCase) => approve(db, project, "case", `${release}/${c.id}`, c);
 export const caseApproved = (db: DatabaseSync, project: string, release: string, c: TestCase) => isApproved(db, project, "case", `${release}/${c.id}`, c);
+/** Only a case that changes data needs a person's approval. */
+export const caseReady = (db: DatabaseSync, project: string, release: string, c: TestCase) => !c.action || caseApproved(db, project, release, c);

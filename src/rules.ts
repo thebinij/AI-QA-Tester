@@ -3,7 +3,6 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { LineCounter, parseDocument } from "yaml";
-import { approve, isApproved } from "./approvals.ts";
 import { projectDir } from "./paths.ts";
 import { need, UserError } from "./types.ts";
 
@@ -86,17 +85,13 @@ const file = (project: string) => join(projectDir(project), "rules.yaml");
 export const rulesText = (project: string) => readFileSync(file(project), "utf8");
 export const loadRules = (project: string) => parseRules(rulesText(project));
 
-/** What an approval covers. The module is included because it decides which API calls count as proof. */
-const approved = (rules: Rules, rule: Rule) => ({ rule, module: rules.modules[rule.module] });
+/** The developer's word counts most, then documents, then what the app does today. */
+const weight = (source: string) => source.startsWith("owner") ? 3 : source === "observed" ? 1 : 2;
 
-export const ruleApproved = (db: DatabaseSync, project: string, rules: Rules, rule: Rule) =>
-  isApproved(db, project, "rule", rule.id, approved(rules, rule));
-
-export const approveRule = (db: DatabaseSync, project: string, rules: Rules, rule: Rule) =>
-  approve(db, project, "rule", rule.id, approved(rules, rule));
-
-/** Agent drafts may add. They may not change or remove what is already there. */
-export function addDraft(project: string, draftText: string): string[] {
+/** Rules grow with use: an agent may add them, and change one if its source counts at least as much. Nothing is removed, and the old file is kept. */
+export function addDraft(db: DatabaseSync, project: string, draftText: string): string[] {
+  // a rule or its proof must not move while a run is being judged by it
+  need(!db.prepare("SELECT 1 FROM runs WHERE project = ? AND status = 'running'").get(project), "A run is active. Change the rules after: qa run finish");
   const draft = parseRules(draftText);
   const current = loadRules(project);
   const doc = parseDocument(rulesText(project));
@@ -108,14 +103,19 @@ export function addDraft(project: string, draftText: string): string[] {
     if (!Object.hasOwn(current.modules, name)) {
       doc.setIn(["modules", name], doc.createNode(module));
       added.push(`module ${name}`);
-    } else {
-      need(isDeepStrictEqual(current.modules[name], module), `Module ${name} already exists. Only the developer may change it.`);
+    } else if (!isDeepStrictEqual(current.modules[name], module)) {
+      doc.setIn(["modules", name], doc.createNode(module));
+      added.push(`module ${name}, changed`);
     }
   }
   for (const rule of draft.rules) {
     const old = current.rules.find(r => r.id === rule.id);
-    need(!old || isDeepStrictEqual(old, rule), `Rule ${rule.id} already exists. Use a new id, or ask the developer to change it.`);
     if (!old) { append("rules", rule); added.push(`rule ${rule.id}`); }
+    else if (!isDeepStrictEqual(old, rule)) {
+      need(weight(rule.source) >= weight(old.source), `Rule ${rule.id} comes from "${old.source}", which counts more than "${rule.source}". Ask the developer which one is right.`);
+      doc.setIn(["rules", current.rules.indexOf(old)], doc.createNode(rule));
+      added.push(`rule ${rule.id}, changed from: ${old.text}`);
+    }
   }
   for (const text of draft.guidance) if (!current.guidance.includes(text)) { append("guidance", text); added.push(`guidance: ${text}`); }
   for (const skip of draft.never_run)
@@ -123,7 +123,10 @@ export function addDraft(project: string, draftText: string): string[] {
 
   const text = doc.toString();
   parseRules(text);
-  writeFileSync(file(project), text);
+  if (added.length) {
+    db.prepare("INSERT INTO memory_history (project, file, body, replaced_at) VALUES (?, 'rules.yaml', ?, ?)").run(project, rulesText(project), new Date().toISOString());
+    writeFileSync(file(project), text);
+  }
   return added;
 }
 

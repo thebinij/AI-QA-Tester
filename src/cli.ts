@@ -2,8 +2,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { denyRules, doctor, findAgents, guide, installSkill, missingDenyRules } from "./agents.ts";
-import { closeBrowser, installBrowser, openBrowser } from "./browser.ts";
-import { approveCase, caseApproved, draftCases, loadCases, testData } from "./cases.ts";
+import { brief } from "./brief.ts";
+import { caseCalls, closeBrowser, installBrowser, openBrowser } from "./browser.ts";
+import { approveCase, caseReady, draftCases, loadCases, testData } from "./cases.ts";
 import { openDb } from "./db.ts";
 import { addSource, listSources, readText, refreshSources, search } from "./knowledge.ts";
 import { addFact, fixFact, readMemory, reviewMemory, saveMemory } from "./memory.ts";
@@ -11,14 +12,15 @@ import { projectDir, VERSION } from "./paths.ts";
 import { makePlan } from "./plan.ts";
 import { addProject, approveSettings, loadProject, missingRoles, needSettings, protectedSettings, removeProject, settingsApproved, type Project } from "./projects.ts";
 import { linkRelease } from "./releases.ts";
-import { addDraft, approveRule, diffRules, loadRules, parseRules, replaceRules, ruleApproved, rulesText } from "./rules.ts";
-import { act, activeRun, checkCase, endCase, finishRun, needNoOpenCase, readBefore, startCase, startRun, status } from "./runner.ts";
+import { addDraft, diffRules, loadRules, parseRules, replaceRules, rulesText } from "./rules.ts";
+import { act, activeRun, checkCase, endCase, finishRun, needNoOpenCase, readBefore, repeatCase, startCase, startRun, status } from "./runner.ts";
 import { importRun, listRuns, writeSummary } from "./runs.ts";
 import { setSecret } from "./secrets.ts";
 import { running, serve, startBackground, stopBackground } from "./server.ts";
 import { ask, confirm, requireTerminal } from "./terminal.ts";
 import { waiting } from "./todo.ts";
 import { need, UserError, type CaseResult } from "./types.ts";
+import { knownWay } from "./ways.ts";
 
 const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
 
@@ -41,10 +43,11 @@ const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
   qa knowledge search <project> <words>
   qa knowledge show <project> <id>                        the whole text of one document
 
-  qa rules show | approve <project>
+  qa rules show <project>                                 what is correct. The agent adds rules as it learns
   qa rules export <project> <file>
   qa rules import <project> <file>
-  qa cases show | approve <project> <release>
+  qa cases show <project> <release>
+  qa cases approve <project> <release>                    allow the cases that change data
   qa memory show <project> [module ...]                   what the agent has learned about the app
   qa memory review <project>                              what to confirm, correct or clean up
   qa plan <project> <release-note.html>
@@ -54,8 +57,10 @@ const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
   qa report <project> <run-id>
 
 For the agent:
+  qa brief <project> [module ...]                         what is known: notes, rules, proven ways, linked modules
   qa browser <project> <env> <role> open | close          log in, read-only
   qa browser <project> <env> <role> <command> [args]      snapshot, click, fill ... ("--" before text starting with -)
+  qa browser <project> <env> <role> calls                 API calls the app has made, to find the paths of a module
   qa memory add <project> <module | app> <heading> <fact> [--from app|owner|knowledge:<id>] [--title "what the module is"]
   qa memory fix <project> <module | app> <part of the fact> <new fact> [--from ...]
   qa memory forget <project> <module | app> <part of the fact>
@@ -65,6 +70,7 @@ For the agent:
   qa run start <project> <release> [--env uat] [--cases A,B | --failed] [--minutes 60] [--note release-note.html]
   qa run status | finish <project>
   qa case start <project> <case>
+  qa case repeat <project>                                do again what worked last time
   qa case before | check <project> <check> [element]      the program reads the page and compares
   qa case end <project>
   qa case block <project> <reason>                        it cannot continue`;
@@ -104,7 +110,7 @@ async function settingsOk(db: ReturnType<typeof openDb>, p: Project, env: string
   const { url, production, login, api_prefix, session_api } = protectedSettings(p, env);
   console.log(`\n${p.name} on ${env}${production ? " (PRODUCTION, read-only)" : ""}
   The test password is sent to: ${url}
-  Login page: "${login.username}", "${login.password}", button "${login.submit}"
+  Login form: found by itself, or by "${login.username}", "${login.password}", button "${login.submit}"
   API paths: ${api_prefix.join(", ") || "none"}
   Allowed to send data at any time: ${session_api.join(", ") || "nothing"}`);
   if (!await confirm("Approve these settings?")) return false;
@@ -125,7 +131,7 @@ async function project([action, ...args]: string[]) {
     const url = flags.url ?? await ask("App URL: ");
     const env = flags.env ?? (await ask("Environment name (uat): ") || "uat");
     const roles = list((flags.roles ?? await ask("Roles, separated by commas (admin): ")) || "admin");
-    console.log(`Created ${addProject(db, name, env, url, roles)}\nCheck the login labels and api_prefix in project.yaml.`);
+    console.log(`Created ${addProject(db, name, env, url, roles)}`);
     const terminal = process.stdin.isTTY && process.stdout.isTTY;
     if (terminal) approveSettings(db, loadProject(name), env); // a person just typed them
     for (const role of roles) {
@@ -136,8 +142,7 @@ async function project([action, ...args]: string[]) {
   } else if (action === "check") {
     const p = loadProject(name);
     const rules = loadRules(name);
-    const drafts = rules.rules.filter(r => !ruleApproved(db, name, rules, r)).length;
-    console.log(`Files ok. Rules: ${rules.rules.length - drafts} approved, ${drafts} draft.`);
+    console.log(`Files ok. Rules: ${rules.rules.length}.`);
     const todo = waiting(db, p);
     if (todo.length) console.log(`Waiting for the developer:\n${todo.map(t => `  ${t.what}: ${t.command}`).join("\n")}`);
     if (Object.keys(p.environments).some(env => missingRoles(p, env).length)) process.exitCode = 1;
@@ -200,12 +205,10 @@ async function rules([action, ...args]: string[]) {
     console.log(`Wrote ${file}`);
     return;
   }
-  const db = openDb();
   const current = loadRules(name);
-  const drafts = current.rules.filter(r => !ruleApproved(db, name, current, r));
   if (action === "show") {
-    for (const r of current.rules)
-      console.log(`${drafts.includes(r) ? "DRAFT   " : "APPROVED"} ${r.id} [${r.module}] ${r.text} (${r.source})`);
+    if (!current.rules.length) console.log("No rules yet. The agent adds them as it learns the app.");
+    for (const r of current.rules) console.log(`${r.id} [${r.module}] ${r.text} (${r.source})`);
   } else if (action === "import") {
     requireTerminal("Importing rules");
     const text = readFile(take(more, "file")[0]!);
@@ -214,31 +217,26 @@ async function rules([action, ...args]: string[]) {
     console.log(changes.join("\n"));
     if (!await confirm("Replace the rules?")) return console.log("Nothing changed.");
     replaceRules(name, text);
-    console.log(`Imported. New and changed rules are drafts until: qa rules approve ${name}`);
+    console.log("Imported.");
   } else if (action === "approve") {
-    requireTerminal("Approving rules");
-    if (!drafts.length) return console.log(current.rules.length ? `Nothing to approve: all ${current.rules.length} rules are approved.` : "Nothing to approve yet: the agent has not drafted any rules.");
-    for (const r of drafts) {
-      console.log(`\n${r.id} [${r.module}] ${r.text}\n  Source: ${r.source}\n  API proof: ${JSON.stringify(current.modules[r.module])}`);
-      const question = r.source === "observed" ? "This only describes what the app does today. Is it CORRECT?" : "Approve?";
-      if (await confirm(question)) { approveRule(db, name, current, r); console.log("Approved."); }
-      else console.log("Left as draft.");
-    }
-  } else throw new UserError("Use: qa rules show | approve | export | import");
+    console.log("Rules need no approval. If one is wrong, tell your agent.");
+  } else throw new UserError("Use: qa rules show | export | import");
 }
 
 function draft([kind, ...args]: string[]) {
   const [name, ...more] = take(args, "project") as [string, ...string[]];
   const p = loadProject(name);
   if (kind === "rules") {
-    const added = addDraft(name, readFile(take(more, "file")[0]!));
-    console.log(added.length ? `Added as draft:\n  ${added.join("\n  ")}\nThe developer approves with: qa rules approve ${name}` : "Nothing new.");
+    const added = addDraft(openDb(), name, readFile(take(more, "file")[0]!));
+    console.log(added.length ? `Saved:\n  ${added.join("\n  ")}` : "Nothing new.");
   } else if (kind === "memory") {
     const [module, file] = take(more, "module | app", "file") as [string, string];
     console.log(`Saved ${saveMemory(openDb(), p, module, readFile(file))}`);
   } else if (kind === "cases") {
     const [release, file] = take(more, "release", "file") as [string, string];
-    console.log(`Saved ${draftCases(p, loadRules(name), release, readFile(file)).join(", ")}\nThe developer approves with: qa cases approve ${name} ${release}`);
+    const rules = loadRules(name), saved = draftCases(p, rules, release, readFile(file));
+    const waits = loadCases(p, rules, release).filter(c => !caseReady(openDb(), name, release, c)).map(c => c.id);
+    console.log(`Saved ${saved.join(", ")}${waits.length ? `\nThese change data: ${waits.join(", ")}. The developer allows them with: qa cases approve ${name} ${release}` : ""}`);
   } else throw new UserError("Use: qa draft rules | memory | cases");
 }
 
@@ -250,16 +248,15 @@ async function cases([action, ...args]: string[]) {
   const text = (c: (typeof all)[number]) => `${c.id} [${c.module}, ${c.role}] ${c.expected}\n  ${c.action ? `WRITES DATA: ${c.action}` : "Read-only"}. Rules: ${c.rules.join(", ")}` +
     c.checks.map(({ id, what, ...rest }) => `\n  Check ${id}: ${what} ${JSON.stringify(rest)}`).join("") + (c.checks.length ? "" : "\n  No checks: it cannot pass.");
   if (action === "show") {
-    for (const c of all) console.log(`${caseApproved(db, name, release, c) ? "APPROVED" : "DRAFT   "} ${text(c)}`);
+    for (const c of all) console.log(`${caseReady(db, name, release, c) ? "READY  " : "WAITING"} ${text(c)}`);
   } else if (action === "approve") {
     requireTerminal("Approving cases");
-    const drafts = all.filter(c => !caseApproved(db, name, release, c));
-    if (!drafts.length) return console.log(all.length ? `Nothing to approve: all ${all.length} cases are approved.` : "Nothing to approve yet: there are no cases.");
-    for (const c of drafts) {
-      console.log(`\n${text(c)}`);
-      if (await confirm(c.action ? `Approve, and allow "${c.action}" on every environment except production?` : "Approve?")) { approveCase(db, name, release, c); console.log("Approved."); }
-      else console.log("Left as draft.");
-    }
+    const waits = all.filter(c => !caseReady(db, name, release, c));
+    if (!waits.length) return console.log("Nothing to approve: no case is waiting.");
+    console.log(waits.map(text).join("\n\n"));
+    if (!await confirm(`\nAllow these ${waits.length} cases to change data on every environment except production?`)) return console.log("Not approved.");
+    for (const c of waits) approveCase(db, name, release, c);
+    console.log("Approved.");
   } else throw new UserError("Use: qa cases show | approve");
 }
 
@@ -330,7 +327,7 @@ function memory([action, ...args]: string[]) {
     console.log(`Replaced: ${fixFact(openDb(), p, module, part, fact, flags.from)}`);
   } else if (action === "forget") {
     const [module, part] = take(more, "module | app", "part of the fact") as [string, string];
-    console.log(`Removed: ${fixFact(openDb(), p, module, part)}`);
+    console.log(`Removed: ${fixFact(openDb(), p, module, part, undefined, flags.from)}`);
   } else if (action === "review") console.log(reviewMemory(p).map(r => `- ${r}`).join("\n") || "Nothing to clean up.");
   else throw new UserError("Use: qa memory show | review | add | fix | forget");
 }
@@ -350,6 +347,10 @@ async function browser(args: string[]) {
   } else if (command === "close") {
     await closeBrowser(session);
     console.log("Closed.");
+  } else if (command === "calls") {
+    const calls = await caseCalls(session);
+    need(calls, `No open browser. Run: qa browser ${name} ${env} ${role} open`);
+    console.log([...new Set(calls.filter(c => !c.load).map(c => c.line))].join("\n") || "No API calls yet.");
   } else console.log(await act(db, session, command, more));
 }
 
@@ -363,6 +364,10 @@ async function testCase([action, ...args]: string[]) {
     if (result) return show(result);
     console.log(`Open: ${c!.id} as ${c!.role}. ${c!.expected}\n${c!.action ? `Allowed to: ${c!.action}` : "Read-only."}`);
     for (const { id, what, ...rest } of c!.checks) console.log(`  ${id}: ${what} ${JSON.stringify(rest)}`);
+    const known = knownWay(db, name, c!);
+    if (known) console.log(`Proven way, ${known.length} steps: qa case repeat ${name}`);
+  } else if (action === "repeat") {
+    console.log(`${(await repeatCase(db, active)).join("\n")}\nNow: qa case end ${name}`);
   } else if (action === "before") {
     const [check, target] = take(more, "check", "element") as [string, string];
     console.log(`Before: ${await readBefore(db, active, check, target)}`);
@@ -372,7 +377,7 @@ async function testCase([action, ...args]: string[]) {
     console.log(`${r.matched ? "Matched" : "NOT matched"}: expected ${r.expected}, found ${r.actual} in ${r.element}`);
   } else if (action === "end") show(await endCase(db, active));
   else if (action === "block") show(await endCase(db, active, take(more, "reason").join(" ")));
-  else throw new UserError("Use: qa case start | before | check | end | block");
+  else throw new UserError("Use: qa case start | repeat | before | check | end | block");
 }
 
 async function setup() {
@@ -415,7 +420,7 @@ function skill([agent = ""]: string[]) {
   if (agent === "claude") console.log(`\nRecommended: add these rules to your Claude Code settings.json. They keep the agent away from passwords and approvals.\n${JSON.stringify(denyRules(), null, 2)}`);
 }
 
-const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, knowledge, rules, draft, run, report, plan, memory, browser, cases, case: testCase, doctor: checkComputer, setup, "install-skill": skill, serve: dashboard, guide: () => console.log(guide()) };
+const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, brief: ([name = "", ...modules]) => console.log(brief(openDb(), loadProject(name), modules)), knowledge, rules, draft, run, report, plan, memory, browser, cases, case: testCase, doctor: checkComputer, setup, "install-skill": skill, serve: dashboard, guide: () => console.log(guide()) };
 
 try {
   const command = Object.hasOwn(COMMANDS, group) ? COMMANDS[group] : undefined;

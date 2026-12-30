@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { escapeHtml as e, page, tag, when } from "./html.ts";
+import { count, escapeHtml as e, page, statusWord, tag, when } from "./html.ts";
 import type { CaseResult, Report, Status } from "./types.ts";
 
 const VIDEO = [".webm", ".mp4"];
@@ -40,7 +40,7 @@ export function changes(report: Report, previous: Report): string[] {
   const before = new Map(previous.cases.map(c => [c.id, c.status]));
   return report.cases.flatMap(c => {
     const old = before.get(c.id);
-    return !old ? [`${c.id}: new, ${c.status}`] : old !== c.status ? [`${c.id}: ${old}, now ${c.status}`] : [];
+    return !old ? [`${c.id}: new, ${statusWord(c.status)}`] : old !== c.status ? [`${c.id}: ${statusWord(old)}, now ${statusWord(c.status)}`] : [];
   });
 }
 
@@ -61,12 +61,12 @@ export function render(report: Report, previous?: Report): string {
 
   const one = (c: CaseResult) => {
     const images = c.evidence.filter(p => /\.(png|jpe?g)$/i.test(p));
-    const api = c.api === undefined || c.api === null ? "not logged" : !c.api.length ? "none" : `<details><summary>${c.api.length} calls</summary>${c.api.map(e).join("<br>")}</details>`;
+    const api = c.api === undefined || c.api === null ? "not logged" : !c.api.length ? "none" : `<details><summary>${count(c.api.length, "call")}</summary>${c.api.map(e).join("<br>")}</details>`;
     return `<article id="${e(c.id)}"><h3>${e(c.id)} ${tag(c.status)}${c.confidence ? ` <span class="muted">(${e(c.confidence)} confidence)</span>` : ""}</h3><dl>
 <dt>Expected</dt><dd>${e(c.expected)}</dd>${c.actual ? `<dt>Found</dt><dd>${e(c.actual)}</dd>` : ""}${c.reason ? `<dt>Reason</dt><dd>${e(c.reason)}</dd>` : ""}
 ${c.confidence_reason ? `<dt>Proof</dt><dd>${e(c.confidence_reason)}</dd>` : ""}<dt>API calls</dt><dd>${api}</dd></dl>
 ${c.evidence.filter(isVideo).map(p => `<figure><video controls preload="metadata" src="${e(p)}"></video><figcaption class="muted">${name(p)}</figcaption></figure>`).join("") || (c.attempts ? `<p class="muted">No video.</p>` : "")}
-${images.length ? `<details><summary>${images.length} screenshots</summary>${images.map(p => `<figure><img loading="lazy" alt="${name(p)}" src="${e(p)}"><figcaption class="muted">${name(p)}</figcaption></figure>`).join("")}</details>` : ""}</article>`;
+${images.length ? `<details><summary>${count(images.length, "screenshot")}</summary>${images.map(p => `<figure><img loading="lazy" alt="${name(p)}" src="${e(p)}"><figcaption class="muted">${name(p)}</figcaption></figure>`).join("")}</details>` : ""}</article>`;
   };
   const changed = previous && changes(report, previous);
   return page(`${report.release_id} on ${report.environment}`, `<h1>${e(report.release_id)} on ${e(report.environment)}: ${tag(report.verdict)}</h1>

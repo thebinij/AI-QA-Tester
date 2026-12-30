@@ -85,9 +85,16 @@ test("browser: a dialog can be answered, and leaving the app closes the browser"
   await assert.rejects(browse(s, "snapshot", []), /No open browser/);
 });
 
-test("browser: a wrong label names what the page has", async () => {
-  const wrong = { ...s, project: { ...s.project, login: { ...s.project.login, username: "User ID" } } };
-  await assert.rejects(openBrowser(wrong), (e: Error) => /"User ID" was not found[\s\S]*textbox "Email"[\s\S]*textbox "Password"[\s\S]*button "Log in"/.test(e.message) && !e.message.includes("qa@example.com"));
+test("browser: finds the login form without the right labels", async () => {
+  const other = { ...s, project: { ...s.project, login: { username: "User ID", password: "PIN", submit: "Enter" } } };
+  await openBrowser(other);
+  assert.match(await browse(other, "snapshot", []), /Orders/);
+  await closeBrowser(other);
+});
+
+test("browser: a page without a login form says what is there", async () => {
+  const closed = { ...s, project: { ...s.project, environments: { uat: { url: `${shop.url}/closed` } } } };
+  await assert.rejects(openBrowser(closed), (e: Error) => /No login form[\s\S]*heading "Closed today"[\s\S]*button "Contact us"/.test(e.message) && !e.message.includes("qa@example.com"));
 });
 
 test("browser: a wrong password is a failed login", async () => {
@@ -110,5 +117,7 @@ test("browser: command line, with a token refresh allowed", async () => {
   await qa("click", button("Add order"));
   assert.equal(shop.orders.length, count + 1);
   assert.match(await qa("eval", "x"), /Not allowed/);
+  assert.match(await qa("calls"), /^POST 201 \/api\/orders$/m);
   assert.match(await qa("close"), /Closed/);
+  assert.match(await qa("calls"), /No open browser/);
 });

@@ -3,14 +3,14 @@ import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileS
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { createProject, deleteProject, HOME, newProject, saveSettings, settings } from "./forms.ts";
-import { escapeHtml as e, page, tag, when } from "./html.ts";
+import { brief } from "./brief.ts";
+import { changeMemory, createProject, deleteProject, HOME, memoryPage, newProject, saveSettings, settings } from "./forms.ts";
+import { count, escapeHtml as e, page, tag, when } from "./html.ts";
 import { VERSION, workspace } from "./paths.ts";
 import { loadProject } from "./projects.ts";
 import { agentOf, launch, needAgent, stopAgent } from "./launcher.ts";
-import { existingMemory, reviewMemory } from "./memory.ts";
 import { livePicture } from "./browser.ts";
-import { activeRun, openSession, startRun, status, stopRun } from "./runner.ts";
+import { activeRun, openSession, startRun, status, stopRun, type Run } from "./runner.ts";
 import { listRuns, summaryOf } from "./runs.ts";
 import { runnable, waiting } from "./todo.ts";
 import { need, UserError } from "./types.ts";
@@ -19,7 +19,7 @@ const MEDIA: Record<string, string> = { ".webm": "video/webm", ".mp4": "video/mp
 const RECENT = 10;
 
 /** Refreshes a page marked data-live every second if it changed, and the live picture as fast as it can be taken. */
-const SCRIPT = `addEventListener("submit", ev => { const q = ev.target.dataset.confirm; if (q && !confirm(q)) ev.preventDefault(); });
+const SCRIPT = `addEventListener("submit", ev => { const q = ev.submitter?.dataset.confirm ?? ev.target.dataset.confirm; if (q && !confirm(q)) ev.preventDefault(); });
 let last;
 const live = () => document.querySelector("[data-live]") && !document.hidden;
 setInterval(async () => {
@@ -27,13 +27,21 @@ setInterval(async () => {
   try {
     const r = await fetch(location.href);
     if (!r.ok) return;
-    const next = new DOMParser().parseFromString(await r.text(), "text/html").querySelector("main");
+    const fresh = new DOMParser().parseFromString(await r.text(), "text/html"), next = fresh.querySelector("main");
     const html = next.innerHTML;
     if (html === last || (last === undefined && html === document.querySelector("main").innerHTML)) return;
     last = html;
     const old = document.querySelector("[data-picture]"), place = next.querySelector("[data-picture]");
     if (old && place && old.dataset.picture === place.dataset.picture) place.replaceWith(old);
+    const focused = document.activeElement?.id;
+    for (const was of document.querySelectorAll("main select[id], main details[id]")) { // keep what the person chose
+      const now = next.querySelector("#" + CSS.escape(was.id));
+      if (was.matches("details")) { if (now) now.open = was.open; }
+      else if ([...now?.options ?? []].some(o => o.value === was.value)) now.value = was.value;
+    }
+    document.title = fresh.title;
     document.querySelector("main").replaceWith(next);
+    if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   } catch {} // the server was stopped: keep showing the last state
 }, 1000);
 (async () => {
@@ -52,8 +60,8 @@ const shell = (title: string, body: string) => page(title, body, `<script src="/
 
 const options = (values: string[]) => values.map(v => `<option>${e(v)}</option>`).join("");
 const runForm = (name: string, { releases, envs }: ReturnType<typeof runnable>) => releases.length && envs.length ? `<form class="run" method="post" action="/project/${e(name)}/run" data-confirm="Start the tests? Claude Code runs them in the background and uses your plan.">
-<label>Release<select name="release">${options(releases)}</select></label><label>Environment<select name="env">${options(envs)}</select></label>
-<label>Cases<select name="cases"><option value="all">All</option><option value="failed">Only those that did not pass last time</option></select></label><button class="main">Run tests</button></form>` : "";
+<label>Release<select id="release-${e(name)}" name="release">${options(releases)}</select></label><label>Environment<select id="env-${e(name)}" name="env">${options(envs)}</select></label>
+<label>Cases<select id="cases-${e(name)}" name="cases"><option value="all">All</option><option value="failed">Only those that did not pass last time</option></select></label><button class="main">Run tests</button></form>` : "";
 
 function projects(db: DatabaseSync): string {
   const progress = (name: string, env: string) => {
@@ -79,25 +87,16 @@ function projects(db: DatabaseSync): string {
     }
     const running = db.prepare("SELECT id, run_id, release_id, environment FROM runs WHERE project = ? AND status = 'running'").all(name);
     const done = listRuns(db, name).filter(r => !running.some(x => x.id === r.id)).sort((a, b) => (b.finished_at ?? "").localeCompare(a.finished_at ?? ""));
-    const count = db.prepare("SELECT count(*) AS total, count(*) FILTER (WHERE status = 'PASS') AS passed FROM case_results WHERE run = ?");
-    const passed = (id: number) => { const n = count.get(id)!; return `${n.passed} of ${n.total} passed`; };
+    const results = db.prepare("SELECT count(*) AS total, count(*) FILTER (WHERE status = 'PASS') AS passed FROM case_results WHERE run = ?");
+    const passed = (id: number) => { const n = results.get(id)!; return `${n.passed} of ${n.total} passed`; };
     const table = (rows: typeof done) => `<table>${rows.map(r => `<tr><td><a href="/run/${r.id}/">${e(r.release_id)}</a></td><td>${e(r.environment)}</td><td>${tag(r.verdict)}</td><td>${passed(r.id)}</td><td class="muted">${when(r.finished_at)}</td></tr>`).join("")}</table>`;
     return `<section><div class="row"><h2>${e(name)}</h2><span><a href="/project/${e(name)}/memory">What the agent knows</a> &nbsp; <a href="/project/${e(name)}/">Settings</a></span></div>${todo}
 ${running.map(r => `<p><span class="tag">Running now:</span> <a href="/run/${r.id}/">${e(r.release_id)} on ${e(r.environment)}</a>${progress(name, r.environment as string)}</p>`).join("")}${start}
 ${done.length ? table(done.slice(0, RECENT)) : `<p class="muted">No finished runs yet. Tell your agent: test this release for ${e(name)}</p>`}
-${done.length > RECENT ? `<details><summary>${done.length - RECENT} older runs</summary>${table(done.slice(RECENT))}</details>` : ""}</section>`;
+${done.length > RECENT ? `<details id="older-${e(name)}"><summary>${count(done.length - RECENT, "older run")}</summary>${table(done.slice(RECENT))}</details>` : ""}</section>`;
   };
   return shell("AI-QA", `<div data-live></div><div class="row"><h1>AI-QA</h1><a class="button main" href="/new">Add a project</a></div>${names.map(one).join("") || "<p>No projects yet.</p>"}
 <p class="muted">Version ${e(VERSION)}. Your data is in ${e(workspace())}</p>`);
-}
-
-/** Read-only: the developer sees here what the agent has misunderstood, and tells the agent. */
-function memoryPage(name: string): string {
-  const notes = existingMemory(name), review = reviewMemory(loadProject(name));
-  return shell(`${name}: memory`, `<div data-live></div>${HOME}<h1>${e(name)}: what the agent knows</h1>
-<p>Learned from your documents and from using the app. It never decides what is correct: only approved rules do. If something is wrong, tell your agent, for example: "In ${e(name)}, orders are deleted from the list, not from the form. Correct your memory."</p>
-${notes.map(n => `<section><h2>${e(n.name === "app" ? "The whole app" : n.name)}</h2><pre>${e(n.text)}</pre></section>`).join("") || "<p>Nothing yet. Tell your agent: explore the project " + e(name) + "</p>"}
-${review.length ? `<section><h2>To clean up or learn next</h2><p>The agent does this after a run, or when you ask it to review its memory.</p><ul>${review.map(r => `<li>${e(r)}</li>`).join("")}</ul></section>` : ""}`);
 }
 
 function liveRun(db: DatabaseSync, id: number, project: string, env: string): string {
@@ -109,11 +108,14 @@ function liveRun(db: DatabaseSync, id: number, project: string, env: string): st
   const now = !open ? "" : `<section><h2>Now: ${e(open)}</h2>${actions.length ? `<img data-picture="/run/${id}/live.png" alt="The page the agent sees now"><ol start="${Math.max(1, actions.length - 4)}">${actions.slice(-5).map(a => `<li><code>${e(a.join(" "))}</code></li>`).join("")}</ol>` : "<p>Logging in and opening the page.</p>"}</section>`;
   const finished = cases.filter(c => c.status !== "to do").length;
   const mark = (matched?: boolean) => matched === undefined ? "to do" : matched ? `<span class="PASS">matched</span>` : `<span class="FAIL">did not match</span>`;
-  const row = (c: (typeof cases)[number]) => `<article><h3>${e(c.id)} ${c.id === open ? `<span class="tag">Running, ${actions.length} actions</span>` : c.status === "to do" ? `<span class="muted">To do</span>` : tag(c.status)}</h3>
+  const row = (c: (typeof cases)[number]) => `<article><h3>${e(c.id)} ${c.id === open ? `<span class="tag">Running, ${count(actions.length, "action")}</span>` : c.status === "to do" ? `<span class="muted">To do</span>` : tag(c.status)}</h3>
 <p>${e(c.expected)}</p>${c.reason ? `<p class="muted">${e(c.reason)}</p>` : ""}<ul>${c.checks.map(k => `<li>${e(k.what)}: ${mark(k.matched)}</li>`).join("")}</ul></article>`;
   return shell(`Running: ${project}`, `<div data-live></div>${HOME}<h1>${e(project)} on ${e(env)}: running</h1><p>${finished} of ${cases.length} cases done</p>
 <form method="post" action="/run/${id}/stop" data-confirm="Stop this run? Cases that did not run are listed as not run."><button class="danger">Stop the run</button></form>${note}${now}${cases.map(row).join("")}`);
 }
+
+/** Starts the agent with what is known about the modules it will test. */
+const launchAgent = (db: DatabaseSync, run: Run) => launch(run, brief(db, run.project, [...new Set(run.plan.cases.map(c => c.module))]));
 
 /** Sends a video or image from the run's folder. Video needs ranges to seek. */
 function media(req: IncomingMessage, res: ServerResponse, folder: string, path: string): boolean {
@@ -140,7 +142,7 @@ async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
   return new URLSearchParams(body);
 }
 
-/** The dashboard. Approving and storing passwords stay in the terminal, because an agent could call this address too. */
+/** The dashboard. Approving settings or data changes, and storing passwords, stay in the terminal, because an agent could call this address too. */
 export function serve(db: DatabaseSync, port: number): Promise<Server> {
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const send = (code: number, body: string, type = "text/html") => res.writeHead(code, { "content-type": `${type}; charset=utf-8` }).end(req.method === "HEAD" ? undefined : body);
@@ -151,7 +153,9 @@ export function serve(db: DatabaseSync, port: number): Promise<Server> {
     res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self'; media-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("cache-control", "no-store");
-    const path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
+    const url = new URL(req.url ?? "/", "http://x");
+    const path = decodeURIComponent(url.pathname);
+    const saved = (body: string) => url.searchParams.has("saved") ? body.replace("</h1>", `</h1><p class="PASS" role="status">Saved.</p>`) : body;
     const [, id, rest] = /^\/run\/(\d+)\/(.*)$/.exec(path) ?? [];
     const run = id && db.prepare("SELECT id, project, environment, status, folder FROM runs WHERE id = ?").get(Number(id)) as { id: number; project: string; environment: string; status: string; folder: string } | undefined;
     const [, name, action] = /^\/project\/([^/]+)\/(.*)$/.exec(path) ?? [];
@@ -169,18 +173,19 @@ export function serve(db: DatabaseSync, port: number): Promise<Server> {
         go(to);
       };
       if (path === "/new") { const form = await readForm(req); return again(() => createProject(db, form), "/", message => newProject(form, message)); }
-      if (project && action === "") { const form = await readForm(req); return again(() => saveSettings(db, project, form), `/project/${project}/`, message => settings(db, project, form, message)); }
+      if (project && action === "") { const form = await readForm(req); return again(() => saveSettings(db, project, form), `/project/${project}/?saved`, message => settings(db, project, form, message)); }
+      if (project && action === "memory") { const form = await readForm(req); return again(() => changeMemory(db, project, form), `/project/${project}/memory?saved`, message => memoryPage(db, project, form, message)); }
       if (project && action === "run") {
         const form = await readForm(req);
         needAgent();
         const started = startRun(db, loadProject(project), form.get("release") ?? "", form.get("env") ?? "", { failed: form.get("cases") === "failed" });
-        launch(started);
+        launchAgent(db, started);
         return go(`/run/${started.row.id}/`);
       }
       if (project && action === "delete") { const form = await readForm(req); return again(() => deleteProject(db, project, form), "/", message => settings(db, project, undefined, message)); }
       if (run && run.status === "running" && rest === "continue") {
         needAgent();
-        launch(activeRun(db, run.project, run.environment));
+        launchAgent(db, activeRun(db, run.project, run.environment));
         return go(`/run/${run.id}/`);
       }
       if (!run || rest !== "stop") return send(404, "Not found.", "text/plain");
@@ -192,9 +197,9 @@ export function serve(db: DatabaseSync, port: number): Promise<Server> {
     if (path === "/") return send(200, projects(db));
     if (path === "/new" || (project && action === "")) {
       const { title, body } = project ? settings(db, project) : newProject();
-      return send(200, shell(title, body));
+      return send(200, shell(title, saved(body)));
     }
-    if (project && action === "memory") return send(200, memoryPage(project));
+    if (project && action === "memory") { const { title, body } = memoryPage(db, project); return send(200, shell(title, saved(body))); }
     if (path === "/health") return send(200, JSON.stringify({ pid: process.pid, workspace: workspace(), version: VERSION }), "application/json");
     if (path === "/app.js") return send(200, SCRIPT, "text/javascript");
     if (run && rest === "") return send(200, run.status === "running" ? liveRun(db, run.id, run.project, run.environment) : summaryOf(db, run.id).replace("<main>", `<main>${HOME}`));

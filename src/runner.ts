@@ -2,26 +2,31 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import * as browser from "./browser.ts";
-import { caseApproved, fillIn, loadCases, testData, type TestCase } from "./cases.ts";
+import { caseReady, fillIn, loadCases, takeOut, testData, type TestCase } from "./cases.ts";
 import { compare, readNumber, type Check } from "./checks.ts";
 import { judge, relevantCalls, verdict } from "./judge.ts";
 import { projectDir } from "./paths.ts";
 import { loadProject, needSettings, type Project } from "./projects.ts";
 import { dropOldVideos, prunePassed } from "./report.ts";
-import { loadRules, ruleApproved, type Rules } from "./rules.ts";
+import { loadRules, type Rules } from "./rules.ts";
 import { loadRun, writeSummary, type RunRow } from "./runs.ts";
 import { getSecrets } from "./secrets.ts";
-import { need, type CaseResult, type Report, type Status } from "./types.ts";
+import { need, UserError, type CaseResult, type Report, type Status } from "./types.ts";
 import { validateRequest, validateResult, type Context, type RunRequest } from "./validate.ts";
+import { breakWay, knownWay, saveWay, type Step } from "./ways.ts";
 
 /** Fixed when the run starts. Later edits of the cases file belong to the next run. */
 type Plan = { cases: TestCase[]; scope: "full" | "release" | "failed"; stamp: string; max_minutes: number };
 export type Run = { row: RunRow; plan: Plan; project: Project; rules: Rules };
-type Attempt = { attempt: number; started_at: string; actions: string[][]; numbers: Record<string, number> };
+type Attempt = { attempt: number; started_at: string; actions: string[][]; steps: Step[]; numbers: Record<string, number> };
 
 const MAX_ACTIONS = 60;
 const MAX_ATTEMPTS = 2;
 const POLL_MS = 5000;
+/** Commands that only look, so they are no part of the way. */
+const LOOKS = ["snapshot", "find", "screenshot", "tab-list"];
+/** How many arguments of a command name an element. */
+const ELEMENTS: Record<string, number> = { click: 1, dblclick: 1, hover: 1, fill: 1, select: 1, check: 1, uncheck: 1, drag: 2 };
 const now = () => new Date().toISOString();
 
 export function startRun(db: DatabaseSync, project: Project, release: string, env: string, options: { cases?: string[]; failed?: boolean; minutes?: number } = {}): Run {
@@ -69,9 +74,9 @@ export function activeRun(db: DatabaseSync, name: string, env?: string): Run {
 /** Why a case cannot give a verdict, whatever the page shows. */
 function obstacle(db: DatabaseSync, project: Project, rules: Rules, release: string, env: string, c: TestCase): [Status, string] | undefined {
   if (!c.checks.length) return ["NEEDS_CLARIFICATION", "The case has no checks."];
-  const draft = c.rules.find(id => { const r = rules.rules.find(x => x.id === id); return !r || !ruleApproved(db, project.name, rules, r); });
-  if (draft) return ["NEEDS_CLARIFICATION", `Rule ${draft} is not approved.`];
-  if (!caseApproved(db, project.name, release, c)) return ["NEEDS_CLARIFICATION", "The case is not approved, or it changed after this run started."];
+  const gone = c.rules.find(id => !rules.rules.some(r => r.id === id));
+  if (gone) return ["NEEDS_CLARIFICATION", `Rule ${gone} no longer exists.`];
+  if (!caseReady(db, project.name, release, c)) return ["NEEDS_CLARIFICATION", "The case changes data and is not approved, or it changed after this run started."];
   if (c.action && project.environments[env]!.production) return ["BLOCKED", "Production is read-only."];
   if (!getSecrets(project.name, env)[c.role]) return ["BLOCKED", `No password stored for ${c.role}.`];
   return undefined;
@@ -111,7 +116,7 @@ const writeResults = (db: DatabaseSync, run: Run) =>
 
 function openAttempt(db: DatabaseSync, run: Run): { c: TestCase; attempt: Attempt } | undefined {
   const row = db.prepare("SELECT * FROM case_attempts WHERE run = ? AND finished_at IS NULL").get(run.row.id) as Record<string, any> | undefined;
-  return row && { c: planned(run, row.case_id), attempt: { attempt: row.attempt, started_at: row.started_at, actions: JSON.parse(row.actions), numbers: JSON.parse(row.numbers) } };
+  return row && { c: planned(run, row.case_id), attempt: { attempt: row.attempt, started_at: row.started_at, actions: JSON.parse(row.actions), steps: JSON.parse(row.steps), numbers: JSON.parse(row.numbers) } };
 }
 function current(db: DatabaseSync, run: Run) {
   const open = openAttempt(db, run);
@@ -167,7 +172,43 @@ export async function act(db: DatabaseSync, s: browser.Session, command: string,
   need(open.attempt.actions.length < MAX_ACTIONS, `The limit of ${MAX_ACTIONS} actions is reached. End the case: qa case end, or qa case block <reason>`);
   const data = testData(run.plan.stamp);
   db.prepare("UPDATE case_attempts SET actions = ? WHERE run = ? AND finished_at IS NULL").run(JSON.stringify([...open.attempt.actions, [command, ...args]]), run.row.id);
-  return browser.browse(s, command, args.map(a => fillIn(a, data)));
+  const filled = args.map(a => fillIn(a, data));
+  // named before the click, because the element may be gone after it. Kept only if the command worked, so dead ends are not repeated
+  const step = LOOKS.includes(command) ? undefined : await Promise.all(filled.map((a, i) => i < (ELEMENTS[command] ?? 0) ? browser.lastingName(s, a) : a));
+  const out = await browser.browse(s, command, filled);
+  if (step) addStep(db, run, ["browser", command, ...step]);
+  return out;
+}
+
+const addStep = (db: DatabaseSync, run: Run, step: Step) =>
+  db.prepare("UPDATE case_attempts SET steps = json_insert(steps, '$[#]', json(?)) WHERE run = ? AND finished_at IS NULL")
+    .run(JSON.stringify(step.map(part => takeOut(part, testData(run.plan.stamp)))), run.row.id);
+
+/** Does what worked last time, up to the first step or check that does not. The program still reads and compares everything itself. */
+export async function repeatCase(db: DatabaseSync, run: Run): Promise<string[]> {
+  needSettings(db, run.project, run.row.environment);
+  const { c, attempt } = current(db, run);
+  const { name } = run.project;
+  const steps = knownWay(db, name, c);
+  need(steps, `No proven way for ${c.id} yet. Work it out: it is saved when the case passes.`);
+  need(!attempt.actions.length && attempt.attempt === 1, "The proven way starts from the opened page, on the first try. Go on by yourself.");
+  const out: string[] = [];
+  for (const [i, [kind, first, ...rest]] of steps.entries()) {
+    try {
+      if (kind === "browser") await act(db, session(run, c), first!, rest);
+      else if (kind === "before") out.push(`Before ${first}: ${await readBefore(db, run, first!, rest[0]!)}`);
+      else {
+        const { matched, expected, actual } = await checkCase(db, run, first!, rest[0]);
+        out.push(`${matched ? "Matched" : "NOT matched"} ${first}: expected ${expected}, found ${actual}`);
+        if (!matched) return out;
+      }
+    } catch (e) {
+      if (!(e instanceof UserError)) throw e;
+      breakWay(db, name, c);
+      throw new UserError(`${[...out, `Step ${i + 1} of ${steps.length} no longer works: ${[kind, first, ...rest].join(" ")}`].join("\n")}\nThe steps before it are done. Take a snapshot and go on from here. The new way is saved when the case passes.\n${e.message}`);
+    }
+  }
+  return out;
 }
 
 /** No opening or closing by hand while a case is open: that would lose its call log. */
@@ -195,8 +236,11 @@ export async function readBefore(db: DatabaseSync, run: Run, id: string, target:
   const calls = await browser.caseCalls(session(run, c));
   need(calls, "The browser is closed. End the case: qa case block <reason>");
   need(!writes(run, c, calls).length, "Too late: the case already changed data. The number must be read before that.");
-  const value = readNumber((await browser.readElement(session(run, c), target)).text);
+  const element = fillIn(target, testData(run.plan.stamp));
+  const name = await browser.lastingName(session(run, c), element);
+  const value = readNumber((await browser.readElement(session(run, c), element)).text);
   db.prepare("UPDATE case_attempts SET numbers = ? WHERE run = ? AND finished_at IS NULL").run(JSON.stringify({ ...attempt.numbers, [id]: value }), run.row.id);
+  addStep(db, run, ["before", id, name]);
   return value;
 }
 
@@ -219,6 +263,8 @@ export async function checkCase(db: DatabaseSync, run: Run, id: string, target?:
 
   const data = testData(run.plan.stamp);
   const filled = Object.fromEntries(Object.entries(check).map(([k, v]) => [k, typeof v === "string" ? fillIn(v, data) : v])) as Check;
+  target &&= fillIn(target, data);
+  const name = target && await browser.lastingName(s, target);
   let reading: browser.Reading;
   if (check.absent !== undefined) {
     // "not there" is true of any small element, so the whole page is read, on the module's own page
@@ -242,6 +288,7 @@ export async function checkCase(db: DatabaseSync, run: Run, id: string, target?:
   await browser.screenshot(s, join(run.row.folder, "evidence", `${videoName(c, attempt.attempt)}.${id}.png`));
   db.prepare("INSERT INTO check_results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(run.row.id, c.id, attempt.attempt, id, expected, actual, Number(matched), target ?? "whole page", reading.element, reading.page);
+  addStep(db, run, ["check", id, ...(name ? [name] : [])]);
   if (!matched && run.project.video !== "off") await browser.videoChapter(s, `Failed: ${check.what}`);
   return { matched, expected, actual, element: reading.element };
 }
@@ -275,6 +322,11 @@ export async function endCase(db: DatabaseSync, run: Run, blocked?: string, who 
   if (judged.status === "PASS" && first?.status === "FAIL") {
     judged.status = "FLAKY";
     judged.reason = "Failed first, then passed.";
+  }
+  if (judged.status === "PASS") {
+    saveWay(db, run.project.name, c, attempt.steps);
+    if (c.rules.every(id => run.rules.rules.find(r => r.id === id)?.source === "observed"))
+      [judged.confidence, judged.confidence_reason] = ["low", "It works as the app did before. No document and nobody has said that this is correct."];
   }
   db.prepare("UPDATE case_attempts SET finished_at = ?, status = ? WHERE run = ? AND finished_at IS NULL").run(now(), judged.status, run.row.id);
   save(db, run, judged);

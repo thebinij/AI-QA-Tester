@@ -119,6 +119,15 @@ function find(file: string, part: string): Fact {
   need(fact, `${found.length} facts contain "${part}". Give a longer part:\n${found.map(f => `  ${f.text}`).join("\n")}`);
   return fact;
 }
+/** Every fact with its heading, for showing and editing. */
+export const listFacts = (project: string) => existingMemory(project).flatMap(({ name }) => {
+  const file = readFileSync(pathOf(project, name), "utf8"), lines = file.split("\n");
+  return facts(file).map(f => ({ ...f, module: name, heading: lines.slice(0, f.line).findLast(l => l.startsWith("## "))?.slice(3).trim() ?? "" }));
+});
+
+/** Facts that mention another module as [[module]]. */
+export const linksOf = (project: string) => listFacts(project).flatMap(f => [...f.text.matchAll(/\[\[([a-z0-9-]+)\]\]/g)].map(m => ({ module: f.module, to: m[1]!, text: f.text })));
+
 /** Every memory file, the overview first, without the block at its top. */
 export function existingMemory(project: string): { name: string; text: string }[] {
   const dir = join(dirOf(project), "modules");
@@ -152,6 +161,7 @@ export function addFact(db: DatabaseSync, project: Project, name: string, headin
 export function fixFact(db: DatabaseSync, project: Project, name: string, part: string, text?: string, from = "app"): string {
   const file = open(project, name);
   const old = find(file, part);
+  need(old.from !== "owner" || from === "owner", `The developer said this: "${old.text}". Ask them before changing it. If they agree, add --from owner.`);
   const lines = file.split("\n");
   lines.splice(old.line, 1, ...(text === undefined ? [] : [factLine(project, text, from)]));
   saveMemory(db, project, name, seenToday(lines.join("\n")));
@@ -170,7 +180,7 @@ export function reviewMemory(project: Project, now = new Date()): string[] {
     const text = readFileSync(pathOf(name, file), "utf8");
     const all = facts(text);
     if (lineCount(text) >= MAX_LINES * NEARLY_FULL) out.push(`${file} is nearly full (${lineCount(text)} of ${MAX_LINES} lines): merge facts that belong together, forget what no test needs`);
-    const old = all.filter(f => f.date && now.getTime() - Date.parse(f.date) > STALE_DAYS * 86_400_000);
+    const old = all.filter(f => f.date && f.from !== "owner" && now.getTime() - Date.parse(f.date) > STALE_DAYS * 86_400_000);
     if (old.length) out.push(`${file}: not confirmed for over ${STALE_DAYS} days, look at the app again:${list(old)}`);
     const outdated = all.filter(f => sources.some(s => f.from === `knowledge:${s.id}` && s.changed && f.date! < s.changed));
     if (outdated.length) out.push(`${file}: the document changed since, compare again:${list(outdated)}`);
@@ -184,6 +194,7 @@ export function reviewMemory(project: Project, now = new Date()): string[] {
     }
   }
   for (const s of sources.filter(s => s.kind === "tutorial" && !used.has(`knowledge:${s.id}`))) out.push(`Nothing learned yet from the tutorial ${s.id}: qa knowledge show ${name} ${s.id}`);
+  for (const l of linksOf(name)) if (!files.includes(l.to)) out.push(`${l.module}: links to ${l.to}, about which nothing is known yet: ${l.text}`);
   if (!files.includes("app")) out.push(`No overview of the app yet: qa memory add ${name} app Purpose <fact>`);
   for (const module of Object.keys(loadRules(name).modules).filter(m => !files.includes(m))) out.push(`Nothing known yet about the module ${module}`);
   return out;

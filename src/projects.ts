@@ -118,7 +118,7 @@ export async function removeProject(db: DatabaseSync, name: string): Promise<str
   db.prepare("VACUUM INTO ?").run(join(kept, "qa.db"));
   transaction(db, () => {
     needNoRun(db, name);
-    for (const table of ["runs", "approvals", "releases", "memory_history", "knowledge_text"]) db.prepare(`DELETE FROM ${table} WHERE project = ?`).run(name);
+    for (const table of ["runs", "approvals", "releases", "memory_history", "knowledge_text", "ways"]) db.prepare(`DELETE FROM ${table} WHERE project = ?`).run(name);
     db.prepare("DELETE FROM projects WHERE name = ?").run(name);
     if (existsSync(dir)) renameSync(dir, join(kept, "project"));
   });
