@@ -9,8 +9,9 @@ History and reasons are in `ai-docs/LOG.md`. Both files are public: no private p
 ```
 src/                 TypeScript source, run directly by Node 24
 tests/               tests, run with npm test
-  core.test.ts       all current tests
-  shop.ts            small local web app for browser tests; not used by a test yet
+  core.test.ts       everything except the browser
+  browser.test.ts    qa browser, with a real browser
+  shop.ts            small local web app for the browser tests
 dist/                build output, ignored by Git; the installed qa command runs it
 ai-docs/             this map and the change log
 tsconfig.json        type check for src and tests
@@ -36,7 +37,8 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 | `memory.ts` | Checks, saves and loads module notes | `saveMemory`, `readMemory`, `HEADINGS` |
 | `releases.ts` | Recognises a release note by its text; finds earlier runs | `fingerprint`, `linkRelease`, `earlierRuns` |
 | `plan.ts` | Creates the one plan per release note | `makePlan` |
-| `judge.ts` | Decides status, confidence and verdict from API calls | `judge`, `verdict`, `relevantCalls` |
+| `browser.ts` | Logs in, blocks writes, runs the allowed browser commands | `openBrowser`, `browse`, `closeBrowser`, `Session` |
+| `judge.ts` | Decides status, confidence and verdict from API calls | `judge`, `verdict`, `relevantCalls`, `pathPattern` |
 | `validate.ts` | Checks a run before and after. Not used by a command yet | `validateRequest`, `validateResult` |
 | `runs.ts` | Saves, imports, lists and loads runs | `saveRun`, `importRun`, `listRuns`, `loadRun`, `writeSummary` |
 | `report.ts` | Builds `summary.html`, removes old videos. The removal is not used by a command yet | `render`, `prunePassed`, `dropOldVideos` |
@@ -57,6 +59,8 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 - **Verdict:** `judge` keeps only the module's own API calls and applies the status rules. `verdict` gives HOLD unless every case is PASS and there are no gaps. No command calls `judge` yet: imported runs keep the verdict in their file.
 - **Report:** `qa report` loads a run from the database and writes `summary.html` in the run's folder.
 
+- **Browser:** `openBrowser` writes a config file with the password (mode 600, deleted after login), logs in, then blocks writes for the whole browser context. `browse` checks the command against `COMMANDS`, and the page's address before and after it. Page snapshots go to `<project>/.browser/<session>/`, deleted on close.
+
 ## Database tables
 
 `projects`, `runs`, `case_results`, `approvals`, `releases`, `memory_history`, `knowledge_text` (search index).
@@ -68,6 +72,7 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 | Add a command | A function in `cli.ts`, its entry in `COMMANDS`, `HELP`, and the README |
 | Add a command option | `parseFlags` in `cli.ts` |
 | Add a table or column | A new entry in `MIGRATIONS` in `db.ts` |
+| Allow another browser command | `COMMANDS` in `browser.ts`. Never one that runs scripts or changes requests |
 | Add a `rules.yaml` key | `Rules` type, `parseRules`, `addDraft` and `diffRules` in `rules.ts` |
 | Add a `project.yaml` key | `Project` type, `checkProject` and `addProject` in `projects.ts`; existing files without the key must still load |
 | Add a document type | `TYPES` and `toText` in `knowledge.ts` |

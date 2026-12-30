@@ -1,0 +1,131 @@
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { pathPattern } from "./judge.ts";
+import { projectDir, secretsDir } from "./paths.ts";
+import type { Project } from "./projects.ts";
+import { getSecrets } from "./secrets.ts";
+import { need, UserError } from "./types.ts";
+
+export type Session = { project: Project; env: string; role: string };
+
+/** What an agent may use, with the number of arguments. No scripts, cookies, storage or request mocking. */
+const COMMANDS: Record<string, [min: number, max: number]> = {
+  snapshot: [0, 1], find: [1, 1], screenshot: [0, 1], goto: [1, 1], reload: [0, 0], "go-back": [0, 0], "go-forward": [0, 0],
+  click: [1, 1], dblclick: [1, 1], hover: [1, 1], fill: [2, 2], type: [1, 1], press: [1, 1], select: [2, 2], check: [1, 1], uncheck: [1, 1],
+  drag: [2, 2], upload: [1, Infinity], mousewheel: [2, 2], "dialog-accept": [0, 1], "dialog-dismiss": [0, 0],
+  "tab-list": [0, 0], "tab-select": [1, 1], "tab-close": [0, 1],
+};
+/** The browser tool replaces this name with the password, and the password with this name in everything it prints. */
+const PASSWORD = "AI_QA_PASSWORD";
+const LOGIN_TIMEOUT = 20_000;
+
+const sessionName = ({ project, env, role }: Session) => `${project.name}_${env}_${role}`;
+const folder = (s: Session) => join(projectDir(s.project.name), ".browser", sessionName(s));
+
+function playwright(s: Session, ...args: string[]): Promise<{ ok: boolean; out: string }> {
+  // the developer's own settings for this tool must not loosen ours
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PLAYWRIGHT_(MCP|CLI)_/.test(key)));
+  const cli = fileURLToPath(import.meta.resolve("@playwright/cli/playwright-cli.js"));
+  return new Promise(done => {
+    execFile(process.execPath, [cli, `-s=${sessionName(s)}`, ...args], { cwd: folder(s), env, maxBuffer: 50 * 1024 * 1024 },
+      (error, stdout, stderr) => done({ ok: !error && !stdout.includes("### Error"), out: (stdout + stderr).trim() }));
+  });
+}
+
+/** Aborts every request that could change data, in all tabs, until the browser closes. */
+const blockWrites = (allowed: string[]) => `async page => {
+  const allowed = ${JSON.stringify(allowed.map(pathPattern))}.map(p => new RegExp("^" + p + "(/|$)"));
+  await page.context().route("**/*", route => {
+    const request = route.request();
+    const path = request.url().replace(/^[a-z]+:\\/\\/[^/]*/i, "").replace(/[?#].*/, "");
+    return ["GET", "HEAD", "OPTIONS"].includes(request.method()) || allowed.some(p => p.test(path)) ? route.fallback() : route.abort();
+  });
+}`;
+
+/** Opens a browser and logs in. The password goes neither to the agent nor on a command line. */
+export async function openBrowser(s: Session) {
+  const { project, env, role } = s;
+  const credentials = getSecrets(project.name, env)[role];
+  need(credentials, `No password stored. The developer runs: qa secret set ${project.name} ${env} ${role}`);
+  await closeBrowser(s);
+  // a .playwright folder keeps sessions of different workspaces apart
+  mkdirSync(join(folder(s), ".playwright"), { recursive: true, mode: 0o700 });
+  const config = join(secretsDir(), `.${sessionName(s)}.${process.pid}.json`);
+  const step = async (what: string, ...args: string[]) => {
+    const { ok, out } = await playwright(s, ...args);
+    if (!ok) throw new UserError(`${what}\n${out.replaceAll(credentials.username, "<username>")}`);
+  };
+  try {
+    writeFileSync(config, JSON.stringify({ outputDir: folder(s), secrets: { [PASSWORD]: credentials.password } }), { mode: 0o600 });
+    await step("The browser did not open.", "open", "--browser=chromium", `--config=${config}`, project.environments[env]!.url);
+    const { username, password, submit } = project.login;
+    const field = (label: string) => `role=textbox[name=${JSON.stringify(label)} i]`;
+    const hint = "Check the login labels in project.yaml.";
+    await step(`Login: field "${username}" not usable. ${hint}`, "fill", field(username), "--", credentials.username);
+    await step(`Login: field "${password}" not usable. ${hint}`, "fill", field(password), PASSWORD);
+    await step(`Login: button "${submit}" not usable. ${hint}`, "click", `role=button[name=${JSON.stringify(submit)} i]`);
+    // a rejected login may reload the form, so look again once the page has loaded
+    await step(`Login failed for ${role}: the password field is still shown.`, "run-code", `async page => {
+      const field = page.locator(${JSON.stringify(field(password))});
+      await field.waitFor({ state: "hidden", timeout: ${LOGIN_TIMEOUT} });
+      await page.waitForLoadState("load");
+      if (await field.isVisible()) throw new Error("The login form came back.");
+    }`);
+    await step("Write requests could not be blocked.", "run-code", blockWrites(project.session_api ?? []));
+  } catch (e) {
+    await closeBrowser(s);
+    throw e;
+  } finally {
+    rmSync(config, { force: true });
+  }
+}
+
+/** Closes the browser and deletes its page snapshots, which can hold personal data. */
+export async function closeBrowser(s: Session) {
+  if (!existsSync(folder(s))) return;
+  await playwright(s, "close");
+  rmSync(folder(s), { recursive: true, force: true });
+}
+
+/** Closes the browser if the current page belongs to another site. */
+async function stayInside(s: Session) {
+  const { ok, out } = await playwright(s, "--raw", "eval", "() => location.href");
+  if (!ok) return; // a dialog is open: only the dialog commands work, and the next command checks again
+  const { protocol, origin } = new URL(JSON.parse(out));
+  if (!/^https?:$/.test(protocol) || origin === new URL(s.project.environments[s.env]!.url).origin) return;
+  await closeBrowser(s);
+  throw new UserError(`The page left the app and opened ${origin}. The browser was closed: open it again.`);
+}
+
+function checkArgs(s: Session, command: string, args: string[]): string[] {
+  const limits = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
+  need(limits, `Not allowed: ${command}. Use: open, close, ${Object.keys(COMMANDS).join(", ")}`);
+  need(args.length >= limits[0] && args.length <= limits[1], `${command}: wrong number of arguments.`);
+  need(!args.some(a => a.includes(PASSWORD)), `${PASSWORD} is reserved for the login.`);
+  if (command === "goto") {
+    const base = s.project.environments[s.env]!.url;
+    need(URL.canParse(args[0]!, base) && new URL(args[0]!, base).origin === new URL(base).origin, `Only pages of ${new URL(base).origin} can be opened.`);
+    return [new URL(args[0]!, base).href];
+  }
+  if (command === "upload") {
+    const root = realpathSync(projectDir(s.project.name)) + sep;
+    return args.map(a => {
+      need(existsSync(a) && realpathSync(resolve(a)).startsWith(root), `Uploads must come from the project folder ${root}`);
+      return realpathSync(resolve(a));
+    });
+  }
+  return args;
+}
+
+/** Runs one allowed command and returns what the browser tool printed. */
+export async function browse(s: Session, command: string, args: string[]): Promise<string> {
+  const checked = checkArgs(s, command, args);
+  need(existsSync(folder(s)), `No open browser. Run: qa browser ${s.project.name} ${s.env} ${s.role} open`);
+  await stayInside(s);
+  const { ok, out } = await playwright(s, command, "--", ...checked);
+  await stayInside(s);
+  if (!ok) throw new UserError(out);
+  return out;
+}

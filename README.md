@@ -4,7 +4,7 @@ A QA tester for web apps that plugs into the AI agent you already use, such as C
 
 **The agent acts, the program decides.** The agent explores and clicks. AI-QA keeps the rules, checks the proof and gives the verdict.
 
-> **Status: early development.** Projects, rules, knowledge, memory, plans, the judge and reports work. Running tests through an agent and the dashboard are not built yet.
+> **Status: early development.** Projects, rules, knowledge, memory, plans, the judge, reports and a read-only browser work. Test cases with video and verdicts, and the dashboard, are not built yet.
 
 ## Install
 
@@ -13,6 +13,7 @@ Needs Node 24 or newer.
     git clone https://github.com/thebinij/AI-QA-Tester.git
     cd AI-QA-Tester
     npm install
+    npx playwright-cli install-browser chromium
     npm install -g .
     qa --help
 
@@ -55,6 +56,20 @@ never_run:
 
 `api` entries are the start of a path, after the `api_prefix` in `project.yaml`. `*` stands for one path segment.
 
+## Browser
+
+An agent looks at the app with `qa browser`, after the program has logged in:
+
+    qa browser shop uat admin open
+    qa browser shop uat admin snapshot
+    qa browser shop uat admin click e12
+    qa browser shop uat admin close
+
+- The agent never gets the password, and it is hidden in the output.
+- Requests that change data are blocked. If the app must renew its login, list that path in `project.yaml`: `session_api: [/api/token/refresh]`. Every write to a listed path is allowed.
+- Only simple page commands are accepted: no scripts, cookies or request mocking. Leaving the app's address closes the browser.
+- Not blocked: changes sent over WebSockets, and apps that change data on a GET request.
+
 ## Where your data lives
 
 - `~/ai-qa/`: projects, reports and the `qa.db` database. Set `AI_QA_HOME` to change it.
@@ -64,6 +79,6 @@ Text the agent reads goes to its AI provider. Do not add documents that may not 
 
 ## Develop
 
-    npm test
+    npm test        # about 70 seconds: it drives a real browser against a small local app
 
 MIT licensed.

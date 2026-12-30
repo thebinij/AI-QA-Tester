@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { browse, closeBrowser, openBrowser } from "./browser.ts";
 import { openDb } from "./db.ts";
 import { addSource, listSources, refreshSources, search } from "./knowledge.ts";
 import { readMemory, saveMemory } from "./memory.ts";
@@ -36,6 +37,8 @@ const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
   qa report <project> <run-id>
 
 For the agent:
+  qa browser <project> <env> <role> open | close          log in, read-only
+  qa browser <project> <env> <role> <command> [args]      snapshot, click, fill ... ("--" before text starting with -)
   qa draft rules <project> <file>
   qa draft memory <project> <module | app> <file>`;
 
@@ -214,7 +217,22 @@ function memory([action, ...args]: string[]) {
   console.log(readMemory(name, modules));
 }
 
-const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, knowledge, rules, draft, run, report, plan, memory };
+async function browser(args: string[]) {
+  const [name, env, role, command, ...more] = take(args, "project", "env", "role", "command") as [string, string, string, string, ...string[]];
+  const project = loadProject(name);
+  need(Object.hasOwn(project.environments, env), `Unknown environment ${env}.`);
+  need(project.roles.includes(role), `Unknown role ${role}. Known: ${project.roles.join(", ")}`);
+  const session = { project, env, role };
+  if (command === "open") {
+    await openBrowser(session);
+    console.log(`Logged in as ${role}. Requests that change data are blocked.`);
+  } else if (command === "close") {
+    await closeBrowser(session);
+    console.log("Closed.");
+  } else console.log(await browse(session, command, more));
+}
+
+const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, knowledge, rules, draft, run, report, plan, memory, browser };
 
 try {
   const command = Object.hasOwn(COMMANDS, group) ? COMMANDS[group] : undefined;
