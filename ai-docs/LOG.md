@@ -14,6 +14,11 @@ This file is public. Never write passwords, real data or private project names h
 
 ---
 
+## 2026-12-30: Memory that is corrected and kept clean
+- Changed: `qa memory add | fix | forget | review` and `qa knowledge show`. `app.md` is now the overview of the whole app. The dashboard has a page with the notes. `qa run finish` lists what to clean up. The background agent may use the memory commands.
+- Why: the owner wants the agent to learn an app from its tutorials, correct itself, and prune, as Hermes Agent does. Taken from there: small facts, a visible limit, an error when full instead of silent deletion, no duplicates. Added for testing: source and date of each fact.
+- Open: no agent has used it yet. Whether two facts contradict each other is left to the agent.
+
 ## 2026-12-30: Login page that loads late, or has other labels
 - Changed: `openBrowser` waits up to 20 seconds for the login form. If a label does not match, the message lists the fields and buttons that are there.
 - Why: found on the first real app. The old code looked once, at once, and said only that the field was not usable.

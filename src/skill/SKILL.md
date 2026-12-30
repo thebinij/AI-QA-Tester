@@ -29,9 +29,11 @@ You act, the program decides. You explore, draft and click. The `qa` command rea
 
 Work read-only: `qa browser <project> <env> <role> open`, then `snapshot`, `click`, `goto`. Data changes are blocked.
 
-1. Read the documents: `qa knowledge search <project> <words>`.
-2. Find the modules, their pages, and the API paths they call.
-3. Write drafts to files in the project's `drafts/` folder and submit them:
+1. `qa memory review <project>` says what is not known yet. `qa knowledge list <project>` lists the documents.
+2. Read each tutorial from start to end with `qa knowledge show <project> <id>`. Note who does what, in which order, and what each step leads to. If there is no document, ask the developer for one, or for a few sentences about what the app is for.
+3. Follow the same flow in the app, read-only. Find the modules, their pages, and the API paths they call. Where the app and the document differ, ask.
+4. Keep what you learned, as below under "Memory".
+5. Write draft rules to a file in the project's `drafts/` folder and submit them:
 
 `qa draft rules <project> <file>`
 
@@ -50,7 +52,21 @@ rules:
 
 Use `observed` when the only source is what the app does today.
 
-`qa draft memory <project> <module> <file>`: how to use the module, at most 150 lines, without passwords or personal data.
+6. Ask the developer to run `qa rules approve <project>`.
+
+## Memory
+
+Memory is what you know about using the app. Later sessions start from it, so it must be short and true. It never decides what is correct: only rules do.
+
+- `app` is the overview: `Purpose`, `Roles`, `Flows` (how the modules work together), `Navigation`, `Traps`.
+- Each module has `Navigation`, `Steps`, `Fixtures`, `Teardown`, `Traps`.
+- Save one fact at a time, as soon as you are sure of it: `qa memory add <project> <module | app> <heading> "<fact>" --from knowledge:<id>`. Use `--from app` for what you saw, `--from owner` for what the developer said.
+- **Wrong or changed?** Correct it at once: `qa memory fix <project> <module | app> "<part of the old fact>" "<new fact>"`. If the developer corrects you, use `--from owner`. The same text again confirms a fact.
+- **No longer useful?** `qa memory forget <project> <module | app> "<part of the fact>"`.
+- **Clean up** when `qa run finish` or `qa memory review <project>` lists something: look at the app or the document again, then confirm, fix, merge or forget each one. Do not confirm what you did not check.
+- Save what the next session needs and cannot see at a glance: names of controls, order of steps, waiting times, traps. Skip passwords, personal data, results of a run, guesses, and what a page says by itself.
+
+To replace a whole file: `qa draft memory <project> <module> <file>`, at most 150 lines.
 
 ```markdown
 ---
@@ -65,8 +81,6 @@ environment: uat
 ## Teardown
 ## Traps
 ```
-
-4. Ask the developer to run `qa rules approve <project>`.
 
 ## Test a release
 
@@ -111,4 +125,4 @@ If you cannot continue, use `qa case block <project> "<reason>"` with what you s
 
 1. Tell the developer the verdict (they can also see it with `qa serve`), the failed cases with expected and found values, what is unclear, test data that was not removed, and the path of `summary.html`.
 2. A result with low confidence is not settled: say so, and point to the video.
-3. Save what you learned about using the app with `qa draft memory`. If a rule seems to be missing, draft it.
+3. Update the memory: add what was new, fix what misled you, and clean up what `qa run finish` listed. If a rule seems to be missing, draft it.

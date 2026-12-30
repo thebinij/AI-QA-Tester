@@ -13,7 +13,7 @@ import { compare, readNumber } from "../src/checks.ts";
 import { openDb } from "../src/db.ts";
 import { judge, verdict } from "../src/judge.ts";
 import { addSource, listSources, refreshSources, search } from "../src/knowledge.ts";
-import { readMemory, saveMemory } from "../src/memory.ts";
+import { addFact, fixFact, readMemory, reviewMemory, saveMemory } from "../src/memory.ts";
 import { projectDir, secretsDir } from "../src/paths.ts";
 import { makePlan } from "../src/plan.ts";
 import { addProject, approveSettings, loadProject, missingRoles, needSettings, type Project } from "../src/projects.ts";
@@ -262,6 +262,52 @@ test("memory: checked, versioned, and only what a run needs", () => {
   assert.doesNotMatch(readMemory(name, []), /Sidebar/);
   assert.match(readMemory(name, ["orders"], new Date("2026-03-01")), /may be outdated[\s\S]*Sidebar/);
   assert.doesNotMatch(readMemory(name, ["orders"], new Date("2026-01-05")), /outdated/);
+});
+
+test("memory: single facts are added, corrected, and reviewed", async () => {
+  const name = newProject();
+  setSecret(name, "uat", "admin", "a@example.com", "s3cret-pass");
+  const p = loadProject(name);
+  const add = (module: string, heading: string, fact: string, from = "app") => addFact(db, p, module, heading, fact, from);
+  await addSource(db, name, file("order-guide.md", "Open Orders, then press New."), {});
+  assert.match(reviewMemory(p).join("\n"), /tutorial order-guide[\s\S]*No overview of the app/);
+
+  assert.equal(add("orders", "Steps", "Press New to add an order", "knowledge:order-guide"), true);
+  assert.equal(add("orders", "Steps", "press New, to add an order."), false);
+  add("orders", "Navigation", "Orders are in the side menu");
+  add("app", "Purpose", "Shops track their orders", "owner");
+  assert.deepEqual(reviewMemory(p), []);
+  assert.match(readMemory(name, ["orders"]), /## Navigation\n- Orders are in the side menu \[app, \d{4}-\d\d-\d\d\]\n## Steps\n- Press New to add an order \[knowledge:order-guide, /);
+
+  assert.equal(fixFact(db, p, "orders", "side menu", "Orders are in the top menu", "owner"), "Orders are in the side menu");
+  assert.match(readMemory(name, ["orders"]), /top menu \[owner, /);
+  assert.match(db.prepare("SELECT body FROM memory_history WHERE project = ? ORDER BY id DESC").get(name)!.body as string, /side menu/);
+  add("orders", "Traps", "Orders load slowly");
+  assert.throws(() => fixFact(db, p, "orders", "Orders", "x"), /2 facts contain/);
+  assert.throws(() => fixFact(db, p, "orders", "nowhere", "x"), /No fact contains/);
+  assert.throws(() => fixFact(db, p, "orders", "module: orders"), /No fact contains/);
+  fixFact(db, p, "orders", "load slowly");
+  assert.doesNotMatch(readMemory(name, ["orders"]), /slowly/);
+
+  assert.throws(() => add("orders", "Secrets", "x"), /Use one of these headings/);
+  assert.throws(() => add("orders", "Steps", "log in with s3cret-pass"), /stored username or password/);
+  assert.throws(() => add("orders", "Steps", "x".repeat(301)), /at most 300/);
+  assert.throws(() => add("orders", "Steps", "x", "knowledge:none"), /--from must be/);
+  assert.throws(() => add("../evil", "Steps", "x"), /Invalid module name/);
+
+  assert.match(reviewMemory(p, new Date(Date.now() + 40 * 86_400_000)).join("\n"), /orders: not confirmed for over 30 days[\s\S]*Press New/);
+  add("app", "Navigation", "Orders are in the top menu");
+  assert.match(reviewMemory(p).join("\n"), /also written in app, keep one/);
+  const sources = join(projectDir(name), "knowledge/sources.yaml");
+  writeFileSync(sources, readFileSync(sources, "utf8") + "  changed: 2999-01-01\n");
+  assert.match(reviewMemory(p).join("\n"), /document changed since[\s\S]*Press New/);
+  writeFileSync(sources, "[]\n");
+  assert.match(reviewMemory(p).join("\n"), /no longer there[\s\S]*Press New/);
+
+  for (let i = 0; i < 115; i++) add("orders", "Traps", `Trap number ${i}`);
+  assert.match(reviewMemory(p).join("\n"), /orders is nearly full/);
+  assert.throws(() => { for (let i = 200; i < 260; i++) add("orders", "Traps", `Trap number ${i}`); }, /is full \(150 lines\), so nothing was saved/);
+  assert.match(readMemory(name, ["orders"]), /Press New/);
 });
 
 /** A minimal but valid PDF holding one line of text. */

@@ -8,6 +8,7 @@ import { escapeHtml as e, page, tag, when } from "./html.ts";
 import { VERSION, workspace } from "./paths.ts";
 import { loadProject } from "./projects.ts";
 import { agentOf, launch, needAgent, stopAgent } from "./launcher.ts";
+import { existingMemory, reviewMemory } from "./memory.ts";
 import { livePicture } from "./browser.ts";
 import { activeRun, openSession, startRun, status, stopRun } from "./runner.ts";
 import { listRuns, summaryOf } from "./runs.ts";
@@ -81,13 +82,22 @@ function projects(db: DatabaseSync): string {
     const count = db.prepare("SELECT count(*) AS total, count(*) FILTER (WHERE status = 'PASS') AS passed FROM case_results WHERE run = ?");
     const passed = (id: number) => { const n = count.get(id)!; return `${n.passed} of ${n.total} passed`; };
     const table = (rows: typeof done) => `<table>${rows.map(r => `<tr><td><a href="/run/${r.id}/">${e(r.release_id)}</a></td><td>${e(r.environment)}</td><td>${tag(r.verdict)}</td><td>${passed(r.id)}</td><td class="muted">${when(r.finished_at)}</td></tr>`).join("")}</table>`;
-    return `<section><div class="row"><h2>${e(name)}</h2><a href="/project/${e(name)}/">Settings</a></div>${todo}
+    return `<section><div class="row"><h2>${e(name)}</h2><span><a href="/project/${e(name)}/memory">What the agent knows</a> &nbsp; <a href="/project/${e(name)}/">Settings</a></span></div>${todo}
 ${running.map(r => `<p><span class="tag">Running now:</span> <a href="/run/${r.id}/">${e(r.release_id)} on ${e(r.environment)}</a>${progress(name, r.environment as string)}</p>`).join("")}${start}
 ${done.length ? table(done.slice(0, RECENT)) : `<p class="muted">No finished runs yet. Tell your agent: test this release for ${e(name)}</p>`}
 ${done.length > RECENT ? `<details><summary>${done.length - RECENT} older runs</summary>${table(done.slice(RECENT))}</details>` : ""}</section>`;
   };
   return shell("AI-QA", `<div data-live></div><div class="row"><h1>AI-QA</h1><a class="button main" href="/new">Add a project</a></div>${names.map(one).join("") || "<p>No projects yet.</p>"}
 <p class="muted">Version ${e(VERSION)}. Your data is in ${e(workspace())}</p>`);
+}
+
+/** Read-only: the developer sees here what the agent has misunderstood, and tells the agent. */
+function memoryPage(name: string): string {
+  const notes = existingMemory(name), review = reviewMemory(loadProject(name));
+  return shell(`${name}: memory`, `<div data-live></div>${HOME}<h1>${e(name)}: what the agent knows</h1>
+<p>Learned from your documents and from using the app. It never decides what is correct: only approved rules do. If something is wrong, tell your agent, for example: "In ${e(name)}, orders are deleted from the list, not from the form. Correct your memory."</p>
+${notes.map(n => `<section><h2>${e(n.name === "app" ? "The whole app" : n.name)}</h2><pre>${e(n.text)}</pre></section>`).join("") || "<p>Nothing yet. Tell your agent: explore the project " + e(name) + "</p>"}
+${review.length ? `<section><h2>To clean up or learn next</h2><p>The agent does this after a run, or when you ask it to review its memory.</p><ul>${review.map(r => `<li>${e(r)}</li>`).join("")}</ul></section>` : ""}`);
 }
 
 function liveRun(db: DatabaseSync, id: number, project: string, env: string): string {
@@ -184,6 +194,7 @@ export function serve(db: DatabaseSync, port: number): Promise<Server> {
       const { title, body } = project ? settings(db, project) : newProject();
       return send(200, shell(title, body));
     }
+    if (project && action === "memory") return send(200, memoryPage(project));
     if (path === "/health") return send(200, JSON.stringify({ pid: process.pid, workspace: workspace(), version: VERSION }), "application/json");
     if (path === "/app.js") return send(200, SCRIPT, "text/javascript");
     if (run && rest === "") return send(200, run.status === "running" ? liveRun(db, run.id, run.project, run.environment) : summaryOf(db, run.id).replace("<main>", `<main>${HOME}`));

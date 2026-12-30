@@ -8,6 +8,24 @@ Your coding agent tests your web app. AI-QA records a video of every test and de
 
 > **Alpha version.** Commands and files may still change. Tested on a small local app so far, on macOS and Linux. Windows was not tried. Compare its verdicts with the videos.
 
+## How it works
+
+```mermaid
+flowchart TD
+    A["Your tutorials and release notes"] --> B["Your agent explores the app, read-only"]
+    B --> C["It drafts rules and test cases"]
+    C --> D{"You approve?"}
+    D -- "No" --> C
+    D -- "Yes" --> E["The agent clicks through each case"]
+    E --> F["AI-QA reads the page, checks the API calls and records a video"]
+    F --> G["Verdict: ready for your review, or hold"]
+    G --> H["You check the results and videos in the dashboard"]
+    G -. "what it learned" .-> M[("Memory of your app")]
+    M -.-> B
+```
+
+The agent never decides what passed, and it cannot approve anything for you.
+
 ## Install
 
 You need [Node 24 or newer](https://nodejs.org) and a coding agent.
@@ -35,7 +53,7 @@ qa serve
 Test the login and orders pages of the project shop.
 ```
 
-You can also give it a release note: `Test the release note release-2.html for shop.`
+To help it understand your app, add a tutorial first: `qa knowledge add shop <url or file>`. You can also give it a release note: `Test the release note release-2.html for shop.`
 
 **4. Approve what it wants to test.** The dashboard shows the command to run in your terminal.
 

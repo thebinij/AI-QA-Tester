@@ -5,8 +5,8 @@ import { denyRules, doctor, findAgents, guide, installSkill, missingDenyRules } 
 import { closeBrowser, installBrowser, openBrowser } from "./browser.ts";
 import { approveCase, caseApproved, draftCases, loadCases, testData } from "./cases.ts";
 import { openDb } from "./db.ts";
-import { addSource, listSources, refreshSources, search } from "./knowledge.ts";
-import { readMemory, saveMemory } from "./memory.ts";
+import { addSource, listSources, readText, refreshSources, search } from "./knowledge.ts";
+import { addFact, fixFact, readMemory, reviewMemory, saveMemory } from "./memory.ts";
 import { projectDir, VERSION } from "./paths.ts";
 import { makePlan } from "./plan.ts";
 import { addProject, approveSettings, loadProject, missingRoles, needSettings, protectedSettings, removeProject, settingsApproved, type Project } from "./projects.ts";
@@ -39,12 +39,14 @@ const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
   qa knowledge add <project> <url or file> [--id x --title x --kind tutorial|requirement --modules a,b]
   qa knowledge list | refresh <project>
   qa knowledge search <project> <words>
+  qa knowledge show <project> <id>                        the whole text of one document
 
   qa rules show | approve <project>
   qa rules export <project> <file>
   qa rules import <project> <file>
   qa cases show | approve <project> <release>
-  qa memory show <project> [module ...]
+  qa memory show <project> [module ...]                   what the agent has learned about the app
+  qa memory review <project>                              what to confirm, correct or clean up
   qa plan <project> <release-note.html>
 
   qa run list <project>
@@ -54,6 +56,9 @@ const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
 For the agent:
   qa browser <project> <env> <role> open | close          log in, read-only
   qa browser <project> <env> <role> <command> [args]      snapshot, click, fill ... ("--" before text starting with -)
+  qa memory add <project> <module | app> <heading> <fact> [--from app|owner|knowledge:<id>] [--title "what the module is"]
+  qa memory fix <project> <module | app> <part of the fact> <new fact> [--from ...]
+  qa memory forget <project> <module | app> <part of the fact>
   qa draft rules <project> <file>
   qa draft memory <project> <module | app> <file>
   qa draft cases <project> <release> <file>
@@ -78,7 +83,7 @@ const { values: flags, positionals } = parseFlags({
   allowPositionals: true,
   options: {
     env: { type: "string" }, url: { type: "string" }, roles: { type: "string" }, id: { type: "string" }, title: { type: "string" },
-    kind: { type: "string" }, modules: { type: "string" }, note: { type: "string" }, cases: { type: "string" }, failed: { type: "boolean" }, minutes: { type: "string" }, port: { type: "string" }, foreground: { type: "boolean" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
+    kind: { type: "string" }, modules: { type: "string" }, note: { type: "string" }, from: { type: "string" }, cases: { type: "string" }, failed: { type: "boolean" }, minutes: { type: "string" }, port: { type: "string" }, foreground: { type: "boolean" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
   },
 });
 const [group = "", ...rest] = positionals;
@@ -171,6 +176,8 @@ async function knowledge([action, ...args]: string[]) {
     console.log(`Added ${s.id} (${s.kind}): ${s.title}`);
   } else if (action === "list") {
     for (const s of listSources(name)) console.log(`${s.id}  ${s.kind}  ${s.fetched}  ${s.title}  <${s.from}>`);
+  } else if (action === "show") {
+    console.log(readText(name, take(more, "id")[0]!));
   } else if (action === "search") {
     const found = search(db, name, take(more, "words").join(" "));
     console.log(found.map(f => `[knowledge:${f.source}]\n${f.body}`).join("\n\n") || "Nothing found.");
@@ -180,7 +187,7 @@ async function knowledge([action, ...args]: string[]) {
     const affected = loadRules(name).rules.filter(r => changed.some(id => r.source === `knowledge:${id}`));
     if (affected.length) console.log(`Review these rules, their source changed: ${affected.map(r => r.id).join(", ")}`);
     if (failed.length) { console.log(`Failed:\n  ${failed.join("\n  ")}`); process.exitCode = 1; }
-  } else throw new UserError("Use: qa knowledge add | list | search | refresh");
+  } else throw new UserError("Use: qa knowledge add | list | search | show | refresh");
 }
 
 async function rules([action, ...args]: string[]) {
@@ -279,6 +286,8 @@ async function run([action, ...args]: string[]) {
     const { report, summary } = await finishRun(db, activeRun(db, name, flags.env));
     for (const c of report.cases) console.log(`${c.status}  ${c.id}  ${c.actual || c.reason}`);
     console.log(`${report.cleanup_status}\n${report.verdict}\n${summary}`);
+    const review = reviewMemory(p);
+    if (review.length) console.log(`\nMemory to clean up (qa memory review ${name}):\n${review.map(r => `- ${r}`).join("\n")}`);
   } else if (action === "list") {
     const runs = listRuns(db, name);
     if (!runs.length) console.log("No runs yet.");
@@ -310,10 +319,20 @@ function plan(args: string[]) {
 }
 
 function memory([action, ...args]: string[]) {
-  need(action === "show", "Use: qa memory show <project> [module ...]");
-  const [name, ...modules] = take(args, "project") as [string, ...string[]];
-  loadProject(name);
-  console.log(readMemory(name, modules));
+  const [name, ...more] = take(args, "project") as [string, ...string[]];
+  const p = loadProject(name);
+  if (action === "show") console.log(readMemory(name, more));
+  else if (action === "add") {
+    const [module, heading, fact] = take(more, "module | app", "heading", "fact") as [string, string, string];
+    console.log(addFact(openDb(), p, module, heading, fact, flags.from ?? "app", flags.title) ? "Saved." : "Already known. To confirm it, use qa memory fix with the same text.");
+  } else if (action === "fix") {
+    const [module, part, fact] = take(more, "module | app", "part of the fact", "new fact") as [string, string, string];
+    console.log(`Replaced: ${fixFact(openDb(), p, module, part, fact, flags.from)}`);
+  } else if (action === "forget") {
+    const [module, part] = take(more, "module | app", "part of the fact") as [string, string];
+    console.log(`Removed: ${fixFact(openDb(), p, module, part)}`);
+  } else if (action === "review") console.log(reviewMemory(p).map(r => `- ${r}`).join("\n") || "Nothing to clean up.");
+  else throw new UserError("Use: qa memory show | review | add | fix | forget");
 }
 
 async function browser(args: string[]) {
