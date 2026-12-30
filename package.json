@@ -1,6 +1,6 @@
 {
   "name": "ai-qa",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "description": "A QA tester that plugs into the AI agent you already use",
   "license": "MIT",
@@ -19,7 +19,7 @@
     "build": "tsc -p tsconfig.build.json && node -e \"fs.cpSync('src/skill', 'dist/skill', {recursive: true})\"",
     "check": "tsc --noEmit",
     "test": "npm run check && node --test \"tests/*.test.ts\"",
-    "prepare": "npm run build"
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@playwright/cli": "^0.1.27",

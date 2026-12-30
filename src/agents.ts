@@ -24,6 +24,9 @@ export function installSkill(agent: string): string {
   return path;
 }
 
+/** The supported agents that are installed on this computer. */
+export const findAgents = () => Object.keys(FOLDERS).filter(agent => !spawnSync(agent, ["--version"], { stdio: "ignore" }).error);
+
 /** The skill without its header, for agents that do not know skills. */
 export const guide = () => readFileSync(SKILL, "utf8").replace(/^---\n[\s\S]*?\n---\n+/, "");
 
@@ -47,8 +50,8 @@ export async function doctor(): Promise<Finding[]> {
   const dir = mkdtempSync(join(tmpdir(), "ai-qa-doctor-"));
   const problem = await testBrowser(dir);
   rmSync(dir, { recursive: true, force: true });
-  found.push({ ok: !problem, what: "Browser and video", fix: `${problem}\nIn the AI-QA folder run: npx playwright-cli install-browser chromium` });
-  const agents = Object.keys(FOLDERS).filter(agent => !spawnSync(agent, ["--version"], { stdio: "ignore" }).error);
+  found.push({ ok: !problem, what: "Browser and video", fix: `${problem}\n        Run: qa setup` });
+  const agents = findAgents();
   found.push({ ok: agents.length > 0, what: `Coding agent: ${agents.join(", ") || "none found"}`, fix: "Install Claude Code, Codex or opencode, and sign in. Another agent works too: tell it to run \"qa guide\"." });
   for (const agent of agents) {
     const ok = existsSync(skillPath(agent)) && readFileSync(skillPath(agent), "utf8") === readFileSync(SKILL, "utf8");

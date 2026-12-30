@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { denyRules, doctor, guide, installSkill } from "./agents.ts";
-import { closeBrowser, openBrowser } from "./browser.ts";
+import { denyRules, doctor, findAgents, guide, installSkill } from "./agents.ts";
+import { closeBrowser, installBrowser, openBrowser } from "./browser.ts";
 import { approveCase, caseApproved, draftCases, loadCases, testData } from "./cases.ts";
 import { openDb } from "./db.ts";
 import { addSource, listSources, refreshSources, search } from "./knowledge.ts";
@@ -22,6 +22,7 @@ import { need, UserError, type CaseResult } from "./types.ts";
 
 const HELP = `AI-QA: a tester for web apps, driven by your own AI agent.
 
+  qa setup                                                after installing or updating: browser, agents, check
   qa doctor                                               check this computer
   qa install-skill claude | codex | opencode              teach your agent to use qa
   qa guide                                                the same instructions as text, for any other agent
@@ -102,7 +103,11 @@ async function project([action, ...args]: string[]) {
     const env = flags.env ?? (await ask("Environment name (uat): ") || "uat");
     const roles = list((flags.roles ?? await ask("Roles, separated by commas (admin): ")) || "admin");
     console.log(`Created ${addProject(db, name, env, url, roles)}\nCheck the login labels and api_prefix in project.yaml.`);
-    for (const role of roles) console.log(`Next: qa secret set ${name} ${env} ${role}`);
+    for (const role of roles) {
+      const username = process.stdin.isTTY && process.stdout.isTTY ? await ask(`Test login for ${role}, username (empty: later): `) : "";
+      if (username) setSecret(name, env, role, username, await ask("Password (hidden): ", true));
+      else console.log(`Next: qa secret set ${name} ${env} ${role}`);
+    }
   } else if (action === "check") {
     const p = loadProject(name);
     const rules = loadRules(name);
@@ -316,6 +321,15 @@ async function testCase([action, ...args]: string[]) {
   else throw new UserError("Use: qa case start | before | check | end | block");
 }
 
+async function setup() {
+  console.log("Browser:");
+  need(installBrowser(), "The browser was not installed. Check your internet connection and run qa setup again.");
+  for (const agent of findAgents()) console.log(`Skill for ${agent}: ${installSkill(agent)}`);
+  console.log();
+  await checkComputer();
+  if (!process.exitCode) console.log("\nReady. Next: qa project add <name>");
+}
+
 async function checkComputer() {
   for (const { ok, what, fix } of await doctor()) {
     console.log(`${ok ? "ok     " : "PROBLEM"} ${what}${ok ? "" : `\n        ${fix}`}`);
@@ -342,7 +356,7 @@ function skill([agent = ""]: string[]) {
   if (agent === "claude") console.log(`\nRecommended: add these rules to your Claude Code settings.json. They keep the agent away from passwords and approvals.\n${JSON.stringify(denyRules(), null, 2)}`);
 }
 
-const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, knowledge, rules, draft, run, report, plan, memory, browser, cases, case: testCase, doctor: checkComputer, "install-skill": skill, serve: dashboard, guide: () => console.log(guide()) };
+const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, knowledge, rules, draft, run, report, plan, memory, browser, cases, case: testCase, doctor: checkComputer, setup, "install-skill": skill, serve: dashboard, guide: () => console.log(guide()) };
 
 try {
   const command = Object.hasOwn(COMMANDS, group) ? COMMANDS[group] : undefined;

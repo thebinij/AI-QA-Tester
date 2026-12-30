@@ -15,6 +15,8 @@ tests/               tests, run with npm test
   run.test.ts        whole runs, with a real browser
   server.test.ts     the dashboard
   shop.ts            small local web app for the browser tests
+docs/guide.md        details for users; the README stays short
+.github/workflows/   release.yml builds the package for a version tag
 dist/                build output, ignored by Git; the installed qa command runs it
 ai-docs/             this map and the change log
 tsconfig.json        type check for src and tests
@@ -40,8 +42,8 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 | `memory.ts` | Checks, saves and loads module notes | `saveMemory`, `readMemory`, `HEADINGS` |
 | `releases.ts` | Recognises a release note by its text; finds earlier runs | `fingerprint`, `linkRelease`, `earlierRuns` |
 | `plan.ts` | Creates the one plan per release note | `makePlan` |
-| `agents.ts` | Installs the skill for each agent, recommends permission rules, checks the computer | `installSkill`, `guide`, `denyRules`, `doctor` |
-| `browser.ts` | Logs in, blocks writes, runs the allowed browser commands. Logs API calls, reads elements, records video | `openBrowser`, `browse`, `closeBrowser`, `startCase`, `caseCalls`, `endCase`, `readElement`, `testBrowser`, `Session` |
+| `agents.ts` | Installs the skill for each agent, recommends permission rules, checks the computer | `installSkill`, `findAgents`, `guide`, `denyRules`, `doctor` |
+| `browser.ts` | Logs in, blocks writes, runs the allowed browser commands. Logs API calls, reads elements, records video | `openBrowser`, `browse`, `closeBrowser`, `startCase`, `caseCalls`, `endCase`, `readElement`, `testBrowser`, `installBrowser`, `Session` |
 | `cases.ts` | Reads, drafts and approves `releases/<release>/cases.json`; test data | `parseCases`, `loadCases`, `draftCases`, `approveCase`, `caseApproved`, `testData`, `fillIn` |
 | `checks.ts` | Compares page text with a check. No browser, no database | `Check`, `compare`, `readNumber` |
 | `runner.ts` | The life of a run and its cases | `startRun`, `activeRun`, `startCase`, `act`, `readBefore`, `checkCase`, `endCase`, `finishRun`, `stopRun`, `status` |
@@ -82,7 +84,7 @@ The examples in `SKILL.md` are tested: they must stay valid drafts, and its comm
 
 | To | Change |
 |---|---|
-| Add a command | A function in `cli.ts`, its entry in `COMMANDS`, `HELP`, the README, and `SKILL.md` if the agent uses it |
+| Add a command | A function in `cli.ts`, its entry in `COMMANDS`, `HELP`, `docs/guide.md` if users need it, and `SKILL.md` if the agent uses it |
 | Add a command option | `parseFlags` in `cli.ts` |
 | Add a table or column | A new entry in `MIGRATIONS` in `db.ts` |
 | Allow another browser command | `COMMANDS` in `browser.ts`. Never one that runs scripts or changes requests |

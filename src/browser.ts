@@ -1,5 +1,6 @@
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pathPattern } from "./judge.ts";
@@ -19,6 +20,7 @@ const COMMANDS: Record<string, [min: number, max: number]> = {
 };
 /** The browser tool replaces this name with the password, and the password with this name in everything it prints. */
 const PASSWORD = "AI_QA_PASSWORD";
+const TOOL = fileURLToPath(import.meta.resolve("@playwright/cli/playwright-cli.js"));
 const LOGIN_TIMEOUT = 20_000;
 
 const sessionName = ({ project, env, role }: Session) => `${project.name}_${env}_${role}`;
@@ -29,12 +31,14 @@ const playwright = (s: Session, ...args: string[]) => tool(folder(s), sessionNam
 function tool(cwd: string, session: string, args: string[]): Promise<{ ok: boolean; out: string }> {
   // the developer's own settings for this tool must not loosen ours
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PLAYWRIGHT_(MCP|CLI)_/.test(key)));
-  const cli = fileURLToPath(import.meta.resolve("@playwright/cli/playwright-cli.js"));
   return new Promise(done => {
-    execFile(process.execPath, [cli, `-s=${session}`, ...args], { cwd, env, maxBuffer: 50 * 1024 * 1024 },
+    execFile(process.execPath, [TOOL, `-s=${session}`, ...args], { cwd, env, maxBuffer: 50 * 1024 * 1024 },
       (error, stdout, stderr) => done({ ok: !error && !stdout.includes("### Error"), out: (stdout + stderr).trim() }));
   });
 }
+
+/** Downloads the browser, if it is not there yet. */
+export const installBrowser = () => spawnSync(process.execPath, [TOOL, "install-browser", "chromium"], { cwd: tmpdir(), stdio: "inherit" }).status === 0;
 
 /** Opens a browser in an empty folder and records a moment of video. Returns what went wrong, if anything. */
 export async function testBrowser(dir: string): Promise<string | undefined> {
