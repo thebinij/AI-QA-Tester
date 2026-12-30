@@ -14,6 +14,12 @@ This file is public. Never write passwords, real data or private project names h
 
 ---
 
+## 2026-12-30: `qa run` and `qa case`
+- Changed: added `src/runner.ts`, `src/cases.ts`, `src/checks.ts` and `tests/run.test.ts`, the commands `qa cases`, `qa case`, `qa run start | status | finish` and `qa draft cases`, and two tables. `judge` now also fails server errors (5xx) and `validate` cases that sent a request.
+- Why: approving a case also approves its one write, so no separate permission step is needed. A check counts once per attempt, so an agent cannot try elements until one matches. `absent` reads the whole page, because it is true of any small element.
+- Tested: 5 cases with wrong expected values all ended as FAIL. Turning off five guards one at a time each made a test fail. Videos were played in a browser.
+- Open: `action` opens all writes during the case, not only that kind. `created_records` lists cases, not record IDs. Test data stays the same on a retry, so a retried create may be refused as a duplicate. Not tried on a real app.
+
 ## 2026-12-30: `qa browser`, read-only
 - Changed: added `src/browser.ts`, the `qa browser` command, the optional `session_api` key in `project.yaml`, and `tests/browser.test.ts`.
 - Why: the browser tool can take a password by name from a config file and hides it in its output, so it is never on a command line. `eval` is not allowed because a script could fake what the page shows.

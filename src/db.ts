@@ -55,6 +55,35 @@ const MIGRATIONS = [`
     project UNINDEXED, source UNINDEXED, body,
     tokenize = "unicode61 categories 'L* N* Co Mn Mc'"
   );
+`, `
+  ALTER TABLE runs ADD COLUMN plan TEXT;
+  CREATE UNIQUE INDEX one_running ON runs (project, environment) WHERE status = 'running';
+  CREATE TABLE case_attempts (
+    run INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    case_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT,
+    actions TEXT NOT NULL DEFAULT '[]',
+    numbers TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (run, case_id, attempt)
+  );
+  CREATE UNIQUE INDEX one_open_case ON case_attempts (run) WHERE finished_at IS NULL;
+  CREATE TABLE check_results (
+    run INTEGER NOT NULL,
+    case_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    check_id TEXT NOT NULL,
+    expected TEXT NOT NULL,
+    actual TEXT NOT NULL,
+    matched INTEGER NOT NULL,
+    target TEXT NOT NULL,
+    element TEXT NOT NULL,
+    page TEXT NOT NULL,
+    PRIMARY KEY (run, case_id, attempt, check_id),
+    FOREIGN KEY (run, case_id, attempt) REFERENCES case_attempts(run, case_id, attempt) ON DELETE CASCADE
+  );
 `];
 
 export function openDb(file = join(workspace(), "qa.db")): DatabaseSync {

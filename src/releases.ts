@@ -15,7 +15,7 @@ export const linkRelease = (db: DatabaseSync, project: string, note: string, rel
 export function earlierRuns(db: DatabaseSync, project: string, note: string) {
   const runs = db.prepare(`SELECT r.id, r.run_id, r.environment, r.finished_at, r.verdict FROM runs r
     JOIN releases l ON l.project = r.project AND l.release_id = r.release_id
-    WHERE l.project = ? AND l.fingerprint = ? ORDER BY r.finished_at`).all(project, fingerprint(note));
+    WHERE l.project = ? AND l.fingerprint = ? AND r.status = 'done' ORDER BY r.finished_at`).all(project, fingerprint(note));
   const cases = db.prepare("SELECT case_id, status FROM case_results WHERE run = ? ORDER BY position");
   return runs.map(({ id, ...run }) => ({ ...run, cases: Object.fromEntries(cases.all(id!).map(c => [c.case_id, c.status])) }));
 }

@@ -5,7 +5,10 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
+import { draftCases, caseApproved, approveCase, parseCases } from "../src/cases.ts";
+import { compare, readNumber } from "../src/checks.ts";
 import { openDb } from "../src/db.ts";
 import { judge, verdict } from "../src/judge.ts";
 import { addSource, listSources, refreshSources, search } from "../src/knowledge.ts";
@@ -112,6 +115,61 @@ test("judge: only the module's own successful writes prove a write", () => {
   assert.equal(verdict([kase("A", "PASS")]), "READY_FOR_QA_REVIEW");
   assert.equal(verdict([kase("A", "PASS")], ["gap"]), "HOLD");
   assert.equal(verdict([]), "HOLD");
+});
+
+test("judge: server errors, and forms that had to be refused", () => {
+  const one = (c: CaseResult) => judge(["/api"], { api: ["/orders"] }, [c])[0]!.status;
+  assert.equal(one(kase("E", "PASS", { kind: "load", api: ["GET 200 /api/orders", "GET 500 /api/orders/1"] })), "FAIL");
+  assert.equal(one(kase("V", "PASS", { kind: "validate", api: ["POST 0 /api/orders"] })), "FAIL");
+  assert.equal(one(kase("V", "PASS", { kind: "validate", api: [] })), "PASS");
+});
+
+test("checks: comparing and reading numbers", () => {
+  const check = (extra: object) => ({ id: "x", what: "w", ...extra });
+  assert.equal(compare(check({ equals: "a b" }), " a\n b ").matched, true);
+  assert.equal(compare(check({ equals: "a" }), "a b").matched, false);
+  assert.equal(compare(check({ contains: "b" }), "a b").matched, true);
+  assert.equal(compare(check({ absent: "b" }), "a b").matched, false);
+  assert.equal(compare(check({ changes_by: 1 }), "Total: 1,235", 1234).matched, true);
+  assert.equal(compare(check({ changes_by: 1 }), "1234", 1234).matched, false);
+  assert.throws(() => compare(check({ changes_by: 1 }), "3"), /before/);
+  assert.equal(readNumber("जम्मा १२"), 12);
+  assert.throws(() => readNumber("1 of 20"), /exactly one number/);
+  assert.throws(() => readNumber("none"), /exactly one number/);
+});
+
+test("cases: strict file, and an approval ends when the case changes", () => {
+  const name = newProject();
+  replaceRules(name, RULES + "never_run:\n  - {module: orders2, reason: r}\n");
+  const p = loadProject(name), rules = loadRules(name);
+  const one = (extra: object = {}) => ({ id: "A", role: "admin", module: "orders", expected: "e", rules: ["ORD-1"], checks: [{ id: "c", what: "w", equals: "x" }], ...extra });
+  const parse = (...cases: object[]) => parseCases(JSON.stringify(cases), p, rules);
+  assert.equal(parse(one(), one({ id: "B", needs: ["A"] })).length, 2);
+  for (const [bad, message] of [
+    [{ status: "PASS" }, /unknown key status/], [{ id: "../x" }, /id must use/], [{ role: "root" }, /unknown role/], [{ module: "users" }, /not in rules/],
+    [{ rules: ["NOPE"] }, /rules must list/], [{ rules: [] }, /rules must list/], [{ needs: ["B"] }, /earlier/], [{ kind: "validate", action: "create" }, /no action/],
+    [{ action: "drop" }, /action must/], [{ checks: [{ id: "c", what: "w" }] }, /exactly one/], [{ checks: [{ id: "c", what: "w", equals: "a", absent: "b" }] }, /exactly one/],
+    [{ checks: [{ id: "c", what: "w", equals: "{{phone}}" }] }, /Unknown test data/], [{ checks: [{ id: "c", what: "w", changes_by: "1" }] }, /wrong value/],
+  ] as [object, RegExp][]) assert.throws(() => parse(one(bad)), message, JSON.stringify(bad));
+  assert.deepEqual(draftCases(p, rules, "v1", JSON.stringify([one()])), ["A"]);
+  const [saved] = parse(one()) as [ReturnType<typeof parse>[0] & object];
+  approveCase(db, name, "v1", saved);
+  assert.equal(caseApproved(db, name, "v1", saved), true);
+  assert.equal(caseApproved(db, name, "v2", saved), false);
+  assert.equal(caseApproved(db, name, "v1", { ...saved, expected: "other" }), false);
+});
+
+test("database: a file from the first version opens with its data", () => {
+  const path = join(tmp, "old.db");
+  openDb(path).close();
+  const old = new DatabaseSync(path);
+  old.exec("DROP TABLE check_results; DROP TABLE case_attempts; DROP INDEX one_running; ALTER TABLE runs DROP COLUMN plan; PRAGMA user_version = 1");
+  old.exec("INSERT INTO projects VALUES ('p', 't'); INSERT INTO runs (project, environment, release_id, run_id, folder, status, details) VALUES ('p', 'uat', 'r', 'run-1', 'f', 'done', '{}')");
+  old.close();
+  const next = openDb(path);
+  assert.equal(listRuns(next, "p").length, 1);
+  assert.equal(next.prepare("SELECT count(*) AS n FROM case_attempts").get()!.n, 0);
+  next.close();
 });
 
 test("report: escaping and video cleanup", () => {
@@ -229,8 +287,9 @@ test("knowledge: web page, PDF and Nepali text are searchable and separate per p
 test("command line: decisions are refused without a terminal", () => {
   const name = newProject();
   replaceRules(name, RULES);
+  draftCases(loadProject(name), loadRules(name), "v1", "[]");
   const qa = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), ...args], { encoding: "utf8", input: "yes\nyes\n" });
-  for (const args of [["rules", "approve", name], ["rules", "import", name, file("r.yaml", RULES)], ["secret", "set", name, "uat", "admin"]]) {
+  for (const args of [["rules", "approve", name], ["cases", "approve", name, "v1"], ["rules", "import", name, file("r.yaml", RULES)], ["secret", "set", name, "uat", "admin"]]) {
     const { status, stderr } = qa(...args);
     assert.equal(status, 1);
     assert.match(stderr, /by a person, in a terminal/);

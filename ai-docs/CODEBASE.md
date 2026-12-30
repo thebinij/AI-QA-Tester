@@ -11,6 +11,7 @@ src/                 TypeScript source, run directly by Node 24
 tests/               tests, run with npm test
   core.test.ts       everything except the browser
   browser.test.ts    qa browser, with a real browser
+  run.test.ts        whole runs, with a real browser
   shop.ts            small local web app for the browser tests
 dist/                build output, ignored by Git; the installed qa command runs it
 ai-docs/             this map and the change log
@@ -37,11 +38,14 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 | `memory.ts` | Checks, saves and loads module notes | `saveMemory`, `readMemory`, `HEADINGS` |
 | `releases.ts` | Recognises a release note by its text; finds earlier runs | `fingerprint`, `linkRelease`, `earlierRuns` |
 | `plan.ts` | Creates the one plan per release note | `makePlan` |
-| `browser.ts` | Logs in, blocks writes, runs the allowed browser commands | `openBrowser`, `browse`, `closeBrowser`, `Session` |
+| `browser.ts` | Logs in, blocks writes, runs the allowed browser commands. Logs API calls, reads elements, records video | `openBrowser`, `browse`, `closeBrowser`, `startCase`, `caseCalls`, `endCase`, `readElement`, `Session` |
+| `cases.ts` | Reads, drafts and approves `releases/<release>/cases.json`; test data | `parseCases`, `loadCases`, `draftCases`, `approveCase`, `caseApproved`, `testData`, `fillIn` |
+| `checks.ts` | Compares page text with a check. No browser, no database | `Check`, `compare`, `readNumber` |
+| `runner.ts` | The life of a run and its cases | `startRun`, `activeRun`, `startCase`, `act`, `readBefore`, `checkCase`, `endCase`, `finishRun`, `status` |
 | `judge.ts` | Decides status, confidence and verdict from API calls | `judge`, `verdict`, `relevantCalls`, `pathPattern` |
-| `validate.ts` | Checks a run before and after. Not used by a command yet | `validateRequest`, `validateResult` |
+| `validate.ts` | Checks a run before and after | `validateRequest`, `validateResult` |
 | `runs.ts` | Saves, imports, lists and loads runs | `saveRun`, `importRun`, `listRuns`, `loadRun`, `writeSummary` |
-| `report.ts` | Builds `summary.html`, removes old videos. The removal is not used by a command yet | `render`, `prunePassed`, `dropOldVideos` |
+| `report.ts` | Builds `summary.html`, removes old videos | `render`, `prunePassed`, `dropOldVideos` |
 | `html.ts` | Visible text from HTML; escaping | `textItems`, `escapeHtml` |
 
 ## How the files depend on each other
@@ -56,14 +60,15 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 - **Rules:** `qa draft rules` calls `addDraft`, which can only add. A person runs `qa rules approve`, which saves a hash. If the rule or its module changes, the hash differs and the rule is a draft again.
 - **Knowledge:** file or page, then text, then passages of about 800 characters in the `knowledge_text` table.
 - **Memory:** `saveMemory` rejects stored secrets, missing headings and files over 150 lines. It keeps the old version in `memory_history`.
-- **Verdict:** `judge` keeps only the module's own API calls and applies the status rules. `verdict` gives HOLD unless every case is PASS and there are no gaps. No command calls `judge` yet: imported runs keep the verdict in their file.
+- **Verdict:** `judge` keeps only the module's own API calls and applies the status rules. `verdict` gives HOLD unless every case is PASS and there are no gaps. Imported runs keep the verdict in their file.
+- **Run:** `startRun` copies the cases into `runs.plan`, so later edits of the file do not matter. `startCase` checks approvals, opens video and allows writes only if the case has an `action`. `checkCase` reads the page itself. `endCase` builds the status from the checks and calls `judge`. `finishRun` runs `validateResult` and writes the summary.
 - **Report:** `qa report` loads a run from the database and writes `summary.html` in the run's folder.
 
 - **Browser:** `openBrowser` writes a config file with the password (mode 600, deleted after login), logs in, then blocks writes for the whole browser context. `browse` checks the command against `COMMANDS`, and the page's address before and after it. Page snapshots go to `<project>/.browser/<session>/`, deleted on close.
 
 ## Database tables
 
-`projects`, `runs`, `case_results`, `approvals`, `releases`, `memory_history`, `knowledge_text` (search index).
+`projects`, `runs`, `case_results`, `case_attempts` (one row per try; the open one has no `finished_at`), `check_results`, `approvals`, `releases`, `memory_history`, `knowledge_text` (search index).
 
 ## Where to change what
 
@@ -77,3 +82,4 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 | Add a `project.yaml` key | `Project` type, `checkProject` and `addProject` in `projects.ts`; existing files without the key must still load |
 | Add a document type | `TYPES` and `toText` in `knowledge.ts` |
 | Change a verdict rule | `judge.ts`, with a test |
+| Add a kind of check | `Check` and `compare` in `checks.ts`, `CHECK_KEYS` and `parseCases` in `cases.ts`, and a wrong-value case in `run.test.ts` |

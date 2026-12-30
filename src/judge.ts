@@ -55,6 +55,10 @@ export function judge(apiPrefix: string[], module: Module | undefined, input: Ca
       set("BLOCKED", `Not tested: ${unmet} did not succeed.`);
     } else if (calls.some(x => x.includes(MOCK))) {
       set("FAIL", "Answered by a service worker (mock), not the server.");
+    } else if (c.status === "PASS" && calls.some(x => /^\S+ 5\d\d /.test(x))) {
+      set("FAIL", `The API returned a server error: ${calls.filter(x => /^\S+ 5\d\d /.test(x)).join("; ")}`);
+    } else if (c.status === "PASS" && c.kind === "validate" && calls.some(x => /^(POST|PUT|PATCH|DELETE) /.test(x))) {
+      set("FAIL", `The form was sent although it had to be refused: ${calls.join("; ")}`);
     } else if (c.kind === "write") {
       const methods = METHODS[c.action ?? "other"];
       const sent = calls.filter(x => new RegExp(`^(${methods}) `).test(x));
