@@ -14,7 +14,7 @@ import { FPS } from "./video.ts";
 export type Session = { project: Project; env: string; role: string };
 
 /** What an agent may use, with the number of arguments. No scripts, cookies, storage or request mocking. */
-const COMMANDS: Record<string, [min: number, max: number]> = {
+export const COMMANDS: Record<string, [min: number, max: number]> = {
   snapshot: [0, 1], find: [1, 1], screenshot: [0, 1], goto: [1, 1], reload: [0, 0], "go-back": [0, 0], "go-forward": [0, 0],
   click: [1, 1], dblclick: [1, 1], hover: [1, 1], fill: [2, 2], type: [1, 1], press: [1, 1], select: [2, 2], check: [1, 1], uncheck: [1, 1],
   drag: [2, 2], upload: [1, Infinity], mousewheel: [2, 2], "dialog-accept": [0, 1], "dialog-dismiss": [0, 0],

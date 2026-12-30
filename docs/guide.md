@@ -8,7 +8,7 @@ Details for when you need them. To start, the [README](../README.md) is enough.
 |---|---|
 | See what is waiting for you | `qa project check shop`, or the dashboard |
 | Change a test password | `qa secret set shop uat admin` |
-| Correct the address, login labels, API paths or videos | Settings in the dashboard, or edit `~/ai-qa/projects/shop/project.yaml` |
+| Correct the address, API paths, or which videos to keep | Settings in the dashboard, or edit `~/ai-qa/projects/shop/project.yaml` |
 | Add a project without the dashboard | `qa project add shop` |
 | Approve changed settings | `qa project approve shop` |
 | Delete a project | Settings in the dashboard, or `qa project remove shop` |
@@ -130,6 +130,18 @@ The agent writes cases and the program decides the result. Cases that only read 
 - `"kind": "validate"` is for forms that must be refused: the case fails if anything is sent.
 - No command accepts a status. A write passes only if the server confirmed it.
 - `needs` lists earlier cases that must pass first. A failed case can be tried once more, and then ends as `FLAKY` at best.
+
+## If something does not work
+
+| You see | Do this |
+|---|---|
+| Anything unexpected after installing | `qa doctor` checks the browser, video and your agents, and says what to fix |
+| "The settings ... are not approved, or they changed" | `qa project approve shop`, in your own terminal |
+| "Login failed", although the password is right | Store it again: `qa secret set shop uat admin`. If the page has several forms, set the labels under Settings |
+| "The case changes data and is not approved, or it changed" | `qa cases approve shop <release>`, then run it again |
+| The app logs itself out during a test | Add the path that renews the login under Settings |
+| "qa.db was made by a newer version" | Update: the two install commands in the README. An older version cannot open a newer database |
+| The dashboard does not start | See `~/ai-qa/dashboard.log`, or use another port |
 
 ## Where your data lives
 
