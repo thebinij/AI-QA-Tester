@@ -14,6 +14,12 @@ This file is public. Never write passwords, real data or private project names h
 
 ---
 
+## 2026-12-30: `qa browser`, read-only
+- Changed: added `src/browser.ts`, the `qa browser` command, the optional `session_api` key in `project.yaml`, and `tests/browser.test.ts`.
+- Why: the browser tool can take a password by name from a config file and hides it in its output, so it is never on a command line. `eval` is not allowed because a script could fake what the page shows.
+- Tested: 6 tests with a real browser. Turning off write blocking, the address check or the upload check each made a test fail.
+- Open: writes over WebSockets are not blocked. If the password is also a normal word on the page, that word is hidden too. Page checks must allow for this. Each command starts 3 processes, so a click takes about 2 seconds.
+
 ## 2026-12-30: Pruning rule
 - Changed: leftovers are now removed with every feature. Deleted the temporary install, package, workspace and probe folders.
 - Why: the owner wants outdated files and data removed as a habit.

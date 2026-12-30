@@ -9,9 +9,9 @@ const MOCK = "[service-worker]";
 const succeeded = (call: string) => /^\S+ 2\d\d /.test(call);
 
 /** A path prefix as a pattern. `*` stands for one path segment; everything else is literal. */
-const prefix = (path: string) =>
+export const pathPattern = (path: string) =>
   path.replace(/\/$/, "").split("*").map(s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^/]+");
-const anyOf = (paths: string[]) => `(?:${paths.map(prefix).join("|")})`;
+const anyOf = (paths: string[]) => `(?:${paths.map(pathPattern).join("|")})`;
 
 /** Only the module's own endpoints. Notifications, profile and token refresh prove nothing. */
 export function relevantCalls(apiPrefix: string[], module: Module | undefined, calls: string[]): string[] {
