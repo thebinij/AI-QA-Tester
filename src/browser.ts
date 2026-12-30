@@ -93,23 +93,41 @@ export async function openBrowser(s: Session) {
     await step("The browser did not open.", "open", "--browser=chromium", `--config=${config}`, project.environments[env]!.url);
     const { username, password, submit } = project.login;
     const field = (label: string) => `role=textbox[name=${JSON.stringify(label)} i]`;
-    const button = `role=button[name=${JSON.stringify(submit)} i]`;
-    // a page built by scripts shows its form late. Nothing is typed yet, so the message can safely say what is there
-    await step("The login page does not match the settings.", "run-code", `async page => {
-      const wanted = ${JSON.stringify([[username, field(username)], [password, field(password)], [submit, button]])};
-      try { await page.locator(wanted[0][1]).waitFor({ timeout: ${LOGIN_TIMEOUT} }); } catch {}
-      const missing = [];
-      for (const [label, target] of wanted) if (!await page.locator(target).count()) missing.push(JSON.stringify(label));
-      if (!missing.length) return;
+    const labels = [field(username), field(password), `role=button[name=${JSON.stringify(submit)} i]`];
+    // finds the form by its labels, or else by its password field, and marks what to use. Nothing is typed yet, so the message can safely say what is there
+    await step("No login form was found.", "run-code", `async page => {
+      const labels = ${JSON.stringify(labels)}.map(l => page.locator(l).first());
+      const secret = page.locator("input[type=password]:visible").first();
+      try { await labels[0].or(secret).first().waitFor({ timeout: ${LOGIN_TIMEOUT} }); } catch {}
+      const mark = (target, name) => target.evaluate((e, name) => e.setAttribute("data-ai-qa", name), name);
+      const names = ["username", "password", "submit"];
+      if ((await Promise.all(labels.map(l => l.count()))).every(Boolean)) {
+        for (let i = 0; i < 3; i++) await mark(labels[i], names[i]);
+        return;
+      }
+      // only on the approved address: elsewhere the labels must match
+      const found = new URL(page.url()).origin === ${JSON.stringify(new URL(project.environments[env]!.url).origin)} && await secret.count() && await secret.evaluate(password => {
+        const visible = e => e.checkVisibility() && !e.disabled;
+        const after = e => Boolean(password.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
+        const root = password.form ?? document;
+        const username = [...root.querySelectorAll("input")].filter(e => ["text", "email", "tel"].includes(e.type) && visible(e) && !after(e)).at(-1);
+        const buttons = [...root.querySelectorAll("button, input[type=submit], [role=button]")].filter(e => visible(e) && after(e));
+        const named = buttons.filter(e => /log ?in|sign ?in|continue|submit/i.test(e.innerText || e.value || e.getAttribute("aria-label") || ""));
+        const submit = named.find(e => e.type === "submit") ?? named[0] ?? buttons.filter(e => e.type === "submit").at(-1);
+        if (!username || !submit) return false;
+        for (const [e, name] of [[username, "username"], [password, "password"], [submit, "submit"]]) e.setAttribute("data-ai-qa", name);
+        return true;
+      });
+      if (found) return;
       const seen = (await page.locator("body").ariaSnapshot()).split("\\n").map(l => l.trim().replace(/^- /, "")).filter(l => /^(textbox|button|link|heading)/.test(l));
-      throw new Error(missing.join(", ") + " was not found. " + page.url().replace(/[?#].*/, "") + " has:\\n" + (seen.slice(0, 20).join("\\n") || "nothing to fill in or click"));
+      throw new Error(page.url().replace(/[?#].*/, "") + " has:\\n" + (seen.slice(0, 20).join("\\n") || "nothing to fill in or click"));
     }`);
-    await step(`Login: field "${username}" not usable.`, "fill", field(username), "--", credentials.username);
-    await step(`Login: field "${password}" not usable.`, "fill", field(password), PASSWORD);
-    await step(`Login: button "${submit}" not usable.`, "click", button);
+    await step("Login: the username could not be typed.", "fill", "[data-ai-qa=username]", "--", credentials.username);
+    await step("Login: the password could not be typed.", "fill", "[data-ai-qa=password]", PASSWORD);
+    await step("Login: the button could not be pressed.", "click", "[data-ai-qa=submit]");
     // a rejected login may reload the form, so look again once the page has loaded
     await step(`Login failed for ${role}: the password field is still shown.`, "run-code", `async page => {
-      const field = page.locator(${JSON.stringify(field(password))});
+      const field = page.locator("input[type=password]:visible, [data-ai-qa=password]").first();
       await field.waitFor({ state: "hidden", timeout: ${LOGIN_TIMEOUT} });
       await page.waitForLoadState("load");
       if (await field.isVisible()) throw new Error("The login form came back.");

@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 const PAGE = (body: string) => `<!doctype html><meta charset="utf-8"><title>Shop</title><link rel="icon" href="data:,">${body}`;
 
 // the form appears late, as in apps that build the page with scripts
-const LOGIN = PAGE(`<form hidden><label>Email <input id="u"></label><label>Password <input id="p" type="password"></label><button>Log in</button></form>
+const LOGIN = PAGE(`<label>Search <input></label><button>Go</button><form hidden><label>Email <input id="u"></label><label>Password <input id="p" type="password"></label><button type="button">Show password</button><button>Log in</button></form>
 <script>setTimeout(() => { document.querySelector("form").hidden = false; }, 1500);
 document.querySelector("form").onsubmit = async e => {
   e.preventDefault();
@@ -54,6 +54,7 @@ export async function startShop() {
     if (req.headers["x-worker"]) forwarded = true;
     if (req.url === "/mock.js") return send(200, "text/javascript", WORKER(MOCK));
     if (req.url === "/forward.js") return send(200, "text/javascript", WORKER(FORWARD));
+    if (req.url === "/closed") return send(200, "text/html", PAGE("<h1>Closed today</h1><button>Contact us</button>"));
     if (!signedIn) return req.url === "/login" ? send(200, "text/html", LOGIN) : send(302, "text/plain", "", { location: "/login" });
     if (req.url === "/api/orders" && req.method === "POST") { orders.push(await body(req)); return send(201, "application/json", "{}"); }
     if (req.url === "/api/orders") return send(200, "application/json", JSON.stringify(orders));

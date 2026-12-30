@@ -55,7 +55,7 @@ function edit(p: Project, form?: URLSearchParams): string {
 ${envs.map(([env, { url, production }]) => field(`url.${env}`, `Address on ${env}`, value(`url.${env}`, url), production ? "Production: tests never change data here" : "")).join("")}
 ${field("roles", "Roles to test as", value("roles", p.roles.join(", ")), "Separate with commas")}
 <details${form?.get("new_env") || form?.get("new_url") ? " open" : ""}><summary>Add an environment</summary>${field("new_env", "Name", value("new_env", ""), "", "")}${field("new_url", "Address", value("new_url", ""), "", "")}</details></section>
-<section><h2>Login page</h2><p class="muted">The labels as they are shown on the login page.</p>
+<section><h2>Login page</h2><p class="muted">AI-QA finds the login form by itself. These labels matter only if a page has several forms, or logs in on another address.</p>
 ${field("username", "Username field", value("username", p.login.username))}${field("password", "Password field", value("password", p.login.password))}${field("submit", "Login button", value("submit", p.login.submit))}</section>
 <section><h2>Testing</h2>
 <label>Keep videos of<select name="video">${Object.entries({ all: "every case", fail: "cases that did not pass", off: "no case" }).map(([key, label]) => `<option value="${key}"${key === video ? " selected" : ""}>${label}</option>`).join("")}</select></label>

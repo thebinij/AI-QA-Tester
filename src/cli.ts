@@ -104,7 +104,7 @@ async function settingsOk(db: ReturnType<typeof openDb>, p: Project, env: string
   const { url, production, login, api_prefix, session_api } = protectedSettings(p, env);
   console.log(`\n${p.name} on ${env}${production ? " (PRODUCTION, read-only)" : ""}
   The test password is sent to: ${url}
-  Login page: "${login.username}", "${login.password}", button "${login.submit}"
+  Login form: found by itself, or by "${login.username}", "${login.password}", button "${login.submit}"
   API paths: ${api_prefix.join(", ") || "none"}
   Allowed to send data at any time: ${session_api.join(", ") || "nothing"}`);
   if (!await confirm("Approve these settings?")) return false;
@@ -125,7 +125,7 @@ async function project([action, ...args]: string[]) {
     const url = flags.url ?? await ask("App URL: ");
     const env = flags.env ?? (await ask("Environment name (uat): ") || "uat");
     const roles = list((flags.roles ?? await ask("Roles, separated by commas (admin): ")) || "admin");
-    console.log(`Created ${addProject(db, name, env, url, roles)}\nCheck the login labels and api_prefix in project.yaml.`);
+    console.log(`Created ${addProject(db, name, env, url, roles)}`);
     const terminal = process.stdin.isTTY && process.stdout.isTTY;
     if (terminal) approveSettings(db, loadProject(name), env); // a person just typed them
     for (const role of roles) {
