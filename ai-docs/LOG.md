@@ -14,6 +14,11 @@ This file is public. Never write passwords, real data or private project names h
 
 ---
 
+## 2026-12-30: Login page that loads late, or has other labels
+- Changed: `openBrowser` waits up to 20 seconds for the login form. If a label does not match, the message lists the fields and buttons that are there.
+- Why: found on the first real app. The old code looked once, at once, and said only that the field was not usable.
+- Tested: the login form of the test shop now appears 1.5 seconds late. Without the change, even correct labels failed.
+
 ## 2026-12-30: Run button and live view
 - Changed: added `src/launcher.ts`. The dashboard starts approved cases with `claude -p`, stops the agent with the run, and offers to continue when the agent ends early. The live page shows the browser and the last actions.
 - Why: the owner wants to run, stop and watch tests in the browser. The agent runs with `--restricted` and an allow list, because nobody is there to answer permission questions.

@@ -3,8 +3,10 @@ import type { AddressInfo } from "node:net";
 
 const PAGE = (body: string) => `<!doctype html><meta charset="utf-8"><title>Shop</title><link rel="icon" href="data:,">${body}`;
 
-const LOGIN = PAGE(`<form><label>Email <input id="u"></label><label>Password <input id="p" type="password"></label><button>Log in</button></form>
-<script>document.querySelector("form").onsubmit = async e => {
+// the form appears late, as in apps that build the page with scripts
+const LOGIN = PAGE(`<form hidden><label>Email <input id="u"></label><label>Password <input id="p" type="password"></label><button>Log in</button></form>
+<script>setTimeout(() => { document.querySelector("form").hidden = false; }, 1500);
+document.querySelector("form").onsubmit = async e => {
   e.preventDefault();
   const r = await fetch("/api/login", {method: "POST", body: JSON.stringify({u: u.value, p: p.value})});
   if (r.ok) location.href = "/orders";
