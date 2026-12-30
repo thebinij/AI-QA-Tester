@@ -7,8 +7,8 @@ import type { Run } from "./runner.ts";
 import { need } from "./types.ts";
 
 const MAX_AGENTS = 3;
-/** All that a background agent may do. It cannot draft, approve, change settings or use other programs. */
-const ALLOWED = ["browser", "case", "run status", "run finish", "memory show", "cases show"].map(c => `Bash(qa ${c} *)`);
+/** All that a background agent may do. It may keep notes about the app. It cannot draft rules or cases, approve, change settings or use other programs. */
+const ALLOWED = ["browser", "case", "run status", "run finish", "memory", "knowledge show", "knowledge search", "cases show"].map(c => `Bash(qa ${c} *)`);
 // shortcut: known only to this dashboard process. After a restart of the dashboard, Stop still ends the run, and qa then refuses the agent's commands
 const agents = new Map<number, ChildProcess>();
 const logFile = (run: Run["row"]) => join(run.folder, "agent.log");

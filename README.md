@@ -35,7 +35,7 @@ qa serve
 Test the login and orders pages of the project shop.
 ```
 
-You can also give it a release note: `Test the release note release-2.html for shop.`
+To help it understand your app, add a tutorial first: `qa knowledge add shop <url or file>`. You can also give it a release note: `Test the release note release-2.html for shop.`
 
 **4. Approve what it wants to test.** The dashboard shows the command to run in your terminal.
 

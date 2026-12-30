@@ -38,8 +38,8 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 | `terminal.ts` | Questions to a person; refuses without a terminal | `requireTerminal`, `ask`, `confirm` |
 | `rules.ts` | Strict `rules.yaml` reader, drafts, differences, rule approval | `parseRules`, `loadRules`, `addDraft`, `diffRules`, `replaceRules`, `ruleApproved`, `approveRule` |
 | `approvals.ts` | Saves and compares hashes of approved content, for any kind of item | `approve`, `isApproved` |
-| `knowledge.ts` | Adds documents and pages, extracts text, searches | `addSource`, `listSources`, `refreshSources`, `search` |
-| `memory.ts` | Checks, saves and loads module notes | `saveMemory`, `readMemory`, `HEADINGS` |
+| `knowledge.ts` | Adds documents and pages, extracts text, searches | `addSource`, `listSources`, `readText`, `refreshSources`, `search` |
+| `memory.ts` | Notes about the app: whole files or single facts with source and date; what to clean up | `saveMemory`, `readMemory`, `addFact`, `fixFact`, `reviewMemory`, `existingMemory`, `HEADINGS`, `APP_HEADINGS` |
 | `releases.ts` | Recognises a release note by its text; finds earlier runs | `fingerprint`, `linkRelease`, `earlierRuns` |
 | `plan.ts` | Creates the one plan per release note | `makePlan` |
 | `agents.ts` | Installs the skill for each agent, recommends permission rules, checks the computer | `installSkill`, `findAgents`, `guide`, `denyRules`, `missingDenyRules`, `doctor` |
@@ -71,7 +71,7 @@ The examples in `SKILL.md` are tested: they must stay valid drafts, and its comm
 - **Rules:** `qa draft rules` calls `addDraft`, which can only add. A person runs `qa rules approve`, which saves a hash. If the rule or its module changes, the hash differs and the rule is a draft again.
 - **Settings:** `protectedSettings` in `projects.ts` lists what a person approves per environment. `needSettings` refuses the login, starting a run or case, browser commands and checks. Blocking a case and finishing a run always work.
 - **Knowledge:** file or page, then text, then passages of about 800 characters in the `knowledge_text` table.
-- **Memory:** `saveMemory` rejects stored secrets, missing headings and files over 150 lines. It keeps the old version in `memory_history`.
+- **Memory:** `saveMemory` rejects stored secrets, missing headings and files over 150 lines. It keeps the old version in `memory_history`. `addFact` and `fixFact` change one line, `- text [source, date]`, and go through `saveMemory`. `reviewMemory` only reports (full, old, repeated, document changed, not learned yet); the agent decides. `qa run finish` prints it.
 - **Verdict:** `judge` keeps only the module's own API calls and applies the status rules. `verdict` gives HOLD unless every case is PASS and there are no gaps. Imported runs keep the verdict in their file.
 - **Run:** `startRun` copies the cases into `runs.plan`, so later edits of the file do not matter. `startCase` checks approvals, opens video and allows writes only if the case has an `action`. `checkCase` reads the page itself. `endCase` builds the status from the checks and calls `judge`. `finishRun` runs `validateResult` and writes the summary.
 - **Dashboard:** `serve` builds each page on the server. `/app.js` fetches the page again every second while it is marked `data-live`. `live.png` is a new screenshot of the open case for each request, never saved with the run, and only after the first action, so the login is not shown. A finished run shows the same page as `summary.html`. `dashboard.json` in the workspace holds the process ID and port of the background dashboard. `qa serve` and `qa setup` replace one from another version.

@@ -9,7 +9,7 @@ import { textItems } from "./html.ts";
 import { projectDir } from "./paths.ts";
 import { checkName, need } from "./types.ts";
 
-export type Source = { id: string; title: string; from: string; kind: "tutorial" | "requirement"; modules: string[]; fetched: string };
+export type Source = { id: string; title: string; from: string; kind: "tutorial" | "requirement"; modules: string[]; fetched: string; /** When a refresh last found other text. */ changed?: string };
 
 const MAX_BYTES = 30 * 1024 * 1024;
 const PASSAGE = 800;
@@ -98,14 +98,23 @@ export async function addSource(db: DatabaseSync, project: string, from: string,
   return source;
 }
 
+/** The whole text of one document, to follow a tutorial from start to end. */
+export function readText(project: string, id: string): string {
+  const path = join(dirOf(project), "text", `${checkName("knowledge id", id)}.md`);
+  need(existsSync(path), `No document ${id}. See: qa knowledge list ${project}`);
+  return readFileSync(path, "utf8");
+}
+
 /** Fetches web pages again. Returns the ids whose text changed, and the ones that failed. */
 export async function refreshSources(db: DatabaseSync, project: string) {
   const changed: string[] = [], failed: string[] = [];
   for (const source of listSources(project).filter(s => isUrl(s.from))) {
     try {
       const content = await read(source.from);
-      if (content.text + "\n" !== readFileSync(join(dirOf(project), "text", `${source.id}.md`), "utf8")) changed.push(source.id);
-      store(db, project, { ...source, fetched: new Date().toISOString().slice(0, 10) }, content);
+      const today = new Date().toISOString().slice(0, 10);
+      const differs = content.text + "\n" !== readText(project, source.id);
+      if (differs) changed.push(source.id);
+      store(db, project, { ...source, fetched: today, ...(differs && { changed: today }) }, content);
     } catch (e) {
       failed.push(`${source.id}: ${(e as Error).message}`);
     }

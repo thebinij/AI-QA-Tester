@@ -12,6 +12,7 @@ import { addProject, approveSettings, loadProject, settingsApproved } from "../s
 import { loadRules, replaceRules } from "../src/rules.ts";
 import { activeRun, startRun } from "../src/runner.ts";
 import { importRun, listRuns } from "../src/runs.ts";
+import { addFact } from "../src/memory.ts";
 import { VERSION } from "../src/paths.ts";
 import { getSecrets, setSecret } from "../src/secrets.ts";
 import { serve } from "../src/server.ts";
@@ -121,6 +122,8 @@ test("dashboard: adds a project and changes its settings", async () => {
   assert.equal(settingsApproved(db, loadProject("blog"), "uat"), false);
   assert.match((await ask("/project/blog/")).body, /value="https:\/\/new\.example\.com"/);
   assert.equal((await ask("/project/none/")).status, 404);
+  addFact(db, loadProject("blog"), "app", "Purpose", "Writers <b>publish</b> posts", "owner");
+  assert.match((await ask("/project/blog/memory")).body, /The whole app[\s\S]*Writers &lt;b&gt;publish/);
 });
 
 test("dashboard: deletes a project only by name, and keeps a copy", async () => {
@@ -188,7 +191,7 @@ if (fs.existsSync(${JSON.stringify(wait)})) setInterval(() => {}, 1000);
     assert.equal(first.key, undefined);
     assert.match(first.prompt, /release v7[\s\S]*# AI-QA/);
     assert.ok(first.args.includes("--restricted"));
-    assert.deepEqual(first.args.filter((a: string) => a.startsWith("Bash(")), ["browser", "case", "run status", "run finish", "memory show", "cases show"].map(c => `Bash(qa ${c} *)`));
+    assert.deepEqual(first.args.filter((a: string) => a.startsWith("Bash(")), ["browser", "case", "run status", "run finish", "memory", "knowledge show", "knowledge search", "cases show"].map(c => `Bash(qa ${c} *)`));
     assert.ok(first.args.indexOf("--disallowedTools") > first.args.indexOf("Bash(qa cases show *)"));
     assert.match((await start()).body, /still running/);
     assert.match((await ask("/")).body, /Running now:[\s\S]*0 of 1 cases done/);

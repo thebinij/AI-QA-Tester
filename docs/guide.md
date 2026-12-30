@@ -28,6 +28,22 @@ While a case runs, the page shows what the browser shows, and the last actions. 
 
 With Codex, opencode or another agent, ask it to run the tests. The live page and Stop work the same way.
 
+## Teach it your app
+
+1. Give it your tutorials and guides: `qa knowledge add shop <url or file>`.
+2. Tell your agent: "Explore the project shop". It follows the tutorials in the app, without changing data, and keeps short notes: what the app is for, who does what, and how to use each page.
+3. Read the notes under "What the agent knows" in the dashboard. If something is wrong, tell your agent. It corrects that one note.
+
+Each note says where it comes from (the app, a document, or you) and when it was last confirmed. After every run, AI-QA lists notes that are old, repeated, or based on a document that has changed, and the agent checks them again. A file holds at most 150 lines, so the agent has to merge or remove notes instead of only adding. Nothing is deleted automatically, and old versions stay in the database.
+
+Notes never decide what is correct. Only rules you approved do.
+
+| You want to | Command |
+|---|---|
+| See the notes | `qa memory show shop orders`, or the dashboard |
+| See what needs cleaning | `qa memory review shop` |
+| Correct or remove a note yourself | `qa memory fix shop orders "<part of the old note>" "<new note>" --from owner`, `qa memory forget shop orders "<part of the note>"` |
+
 ## Protected settings
 
 You approve a project's address, production mark, login labels and API paths once per environment. `qa secret set` asks for it with the first password. After any change, nobody can log in or test until you run `qa project approve shop`. So an agent cannot send your test password to another address, or allow itself to change data.
