@@ -4,7 +4,7 @@ A QA tester for web apps that plugs into the AI agent you already use, such as C
 
 **The agent acts, the program decides.** The agent explores and clicks. AI-QA keeps the rules, checks the proof and gives the verdict.
 
-> **Status: early development.** Projects, rules, knowledge, memory, plans, and test runs with video and verdicts work. The skill that teaches your agent to use them, replays and the dashboard are not built yet.
+> **Status: early development.** Projects, rules, knowledge, memory, plans, test runs with video and verdicts, and the skill for Claude Code work. Replays and the dashboard are not built yet.
 
 ## Install
 
@@ -15,7 +15,10 @@ Needs Node 24 or newer.
     npm install
     npx playwright-cli install-browser chromium
     npm install -g .
-    qa --help
+    qa install-skill claude
+    qa doctor
+
+`qa install-skill` also prints permission rules for Claude Code. Add them: they keep the agent away from your test passwords and approvals. In a new Claude Code session you can then say "explore shop" or "test this release for shop".
 
 ## Start a project
 

@@ -24,14 +24,31 @@ const LOGIN_TIMEOUT = 20_000;
 const sessionName = ({ project, env, role }: Session) => `${project.name}_${env}_${role}`;
 const folder = (s: Session) => join(projectDir(s.project.name), ".browser", sessionName(s));
 
-function playwright(s: Session, ...args: string[]): Promise<{ ok: boolean; out: string }> {
+const playwright = (s: Session, ...args: string[]) => tool(folder(s), sessionName(s), args);
+
+function tool(cwd: string, session: string, args: string[]): Promise<{ ok: boolean; out: string }> {
   // the developer's own settings for this tool must not loosen ours
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PLAYWRIGHT_(MCP|CLI)_/.test(key)));
   const cli = fileURLToPath(import.meta.resolve("@playwright/cli/playwright-cli.js"));
   return new Promise(done => {
-    execFile(process.execPath, [cli, `-s=${sessionName(s)}`, ...args], { cwd: folder(s), env, maxBuffer: 50 * 1024 * 1024 },
+    execFile(process.execPath, [cli, `-s=${session}`, ...args], { cwd, env, maxBuffer: 50 * 1024 * 1024 },
       (error, stdout, stderr) => done({ ok: !error && !stdout.includes("### Error"), out: (stdout + stderr).trim() }));
   });
+}
+
+/** Opens a browser in an empty folder and records a moment of video. Returns what went wrong, if anything. */
+export async function testBrowser(dir: string): Promise<string | undefined> {
+  mkdirSync(join(dir, ".playwright"));
+  const video = join(dir, "test.webm");
+  try {
+    for (const args of [["open", "--browser=chromium", "about:blank"], ["video-start", video], ["video-stop"]]) {
+      const { ok, out } = await tool(dir, "doctor", args);
+      if (!ok) return out;
+    }
+    return existsSync(video) ? undefined : "No video was recorded.";
+  } finally {
+    await tool(dir, "doctor", ["close"]);
+  }
 }
 
 /** Runs in the browser tool, once per browser. Aborts requests that could change data unless `writes` is on, and logs API calls for the open case. */

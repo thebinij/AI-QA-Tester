@@ -8,6 +8,7 @@ History and reasons are in `ai-docs/LOG.md`. Both files are public: no private p
 
 ```
 src/                 TypeScript source, run directly by Node 24
+  skill/SKILL.md     what the agent is taught; the build copies it to dist/
 tests/               tests, run with npm test
   core.test.ts       everything except the browser
   browser.test.ts    qa browser, with a real browser
@@ -38,7 +39,8 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 | `memory.ts` | Checks, saves and loads module notes | `saveMemory`, `readMemory`, `HEADINGS` |
 | `releases.ts` | Recognises a release note by its text; finds earlier runs | `fingerprint`, `linkRelease`, `earlierRuns` |
 | `plan.ts` | Creates the one plan per release note | `makePlan` |
-| `browser.ts` | Logs in, blocks writes, runs the allowed browser commands. Logs API calls, reads elements, records video | `openBrowser`, `browse`, `closeBrowser`, `startCase`, `caseCalls`, `endCase`, `readElement`, `Session` |
+| `agents.ts` | Installs the skill, recommends permission rules, checks the computer | `installSkill`, `denyRules`, `doctor` |
+| `browser.ts` | Logs in, blocks writes, runs the allowed browser commands. Logs API calls, reads elements, records video | `openBrowser`, `browse`, `closeBrowser`, `startCase`, `caseCalls`, `endCase`, `readElement`, `testBrowser`, `Session` |
 | `cases.ts` | Reads, drafts and approves `releases/<release>/cases.json`; test data | `parseCases`, `loadCases`, `draftCases`, `approveCase`, `caseApproved`, `testData`, `fillIn` |
 | `checks.ts` | Compares page text with a check. No browser, no database | `Check`, `compare`, `readNumber` |
 | `runner.ts` | The life of a run and its cases | `startRun`, `activeRun`, `startCase`, `act`, `readBefore`, `checkCase`, `endCase`, `finishRun`, `status` |
@@ -54,6 +56,8 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 - `types.ts` imports nothing. `paths.ts` imports only `types.ts`.
 - `judge.ts` and `validate.ts` do not touch the database.
 - `rules.ts` uses `approvals.ts`. `plan.ts` uses `releases.ts`. `runs.ts` uses `report.ts`.
+
+The examples in `SKILL.md` are tested: they must stay valid drafts, and its commands must be in `HELP`.
 
 ## Main flows
 
@@ -74,7 +78,7 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 
 | To | Change |
 |---|---|
-| Add a command | A function in `cli.ts`, its entry in `COMMANDS`, `HELP`, and the README |
+| Add a command | A function in `cli.ts`, its entry in `COMMANDS`, `HELP`, the README, and `SKILL.md` if the agent uses it |
 | Add a command option | `parseFlags` in `cli.ts` |
 | Add a table or column | A new entry in `MIGRATIONS` in `db.ts` |
 | Allow another browser command | `COMMANDS` in `browser.ts`. Never one that runs scripts or changes requests |

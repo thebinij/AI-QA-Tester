@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
+import { denyRules, installSkill } from "../src/agents.ts";
 import { draftCases, caseApproved, approveCase, parseCases } from "../src/cases.ts";
 import { compare, readNumber } from "../src/checks.ts";
 import { openDb } from "../src/db.ts";
@@ -282,6 +283,23 @@ test("knowledge: web page, PDF and Nepali text are searchable and separate per p
   } finally {
     server.close();
   }
+});
+
+test("skill: installs, and its examples are valid", () => {
+  process.env.CLAUDE_CONFIG_DIR = join(tmp, "claude");
+  assert.throws(() => installSkill("other"), /not supported/);
+  const path = installSkill("claude");
+  assert.equal(path, join(tmp, "claude/skills/ai-qa/SKILL.md"));
+  const skill = readFileSync(path, "utf8");
+  assert.match(skill, /^---\nname: ai-qa\ndescription: /);
+  const example = (kind: string) => new RegExp("```" + kind + "\\n([\\s\\S]*?)```").exec(skill)![1]!;
+  const name = newProject();
+  addDraft(name, example("yaml"));
+  draftCases(loadProject(name), loadRules(name), "v1", example("json"));
+  saveMemory(db, loadProject(name), "orders", example("markdown"));
+  const help = spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), "--help"], { encoding: "utf8" }).stdout;
+  for (const [, group, action] of skill.matchAll(/`qa ([a-z-]+) ([a-z]+)/g)) assert.match(help, new RegExp(`qa ${group} [^\\n]*\\b${action}\\b`), `${group} ${action}`);
+  for (const rule of denyRules().permissions.deny) assert.match(rule, /^(Read|Edit)\(\/\/[^/]/);
 });
 
 test("command line: decisions are refused without a terminal", () => {

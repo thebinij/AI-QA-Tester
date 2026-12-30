@@ -14,6 +14,12 @@ This file is public. Never write passwords, real data or private project names h
 
 ---
 
+## 2026-12-30: Agent skill, `qa install-skill` and `qa doctor`
+- Changed: added `src/skill/SKILL.md`, `src/agents.ts` and the two commands. The build copies the skill to `dist/`.
+- Why: `qa install-skill` prints the permission rules and does not edit `settings.json`, because that file belongs to the developer.
+- Tested: the skill's examples pass the real draft commands, and every `qa` command it names is in the help. `qa doctor` opened a browser and recorded video.
+- Open: no agent has followed the skill in a real session yet. Permission rules do not stop every shell command from reading a file.
+
 ## 2026-12-30: `qa run` and `qa case`
 - Changed: added `src/runner.ts`, `src/cases.ts`, `src/checks.ts` and `tests/run.test.ts`, the commands `qa cases`, `qa case`, `qa run start | status | finish` and `qa draft cases`, and two tables. `judge` now also fails server errors (5xx) and `validate` cases that sent a request.
 - Why: approving a case also approves its one write, so no separate permission step is needed. A check counts once per attempt, so an agent cannot try elements until one matches. `absent` reads the whole page, because it is true of any small element.
