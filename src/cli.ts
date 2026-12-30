@@ -92,7 +92,7 @@ const { values: flags, positionals } = parseFlags({
     kind: { type: "string" }, modules: { type: "string" }, note: { type: "string" }, from: { type: "string" }, cases: { type: "string" }, failed: { type: "boolean" }, minutes: { type: "string" }, port: { type: "string" }, foreground: { type: "boolean" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
   },
 });
-const [group = "", ...rest] = positionals;
+const [group = "", ...commandArgs] = positionals;
 const list = (text = "") => text.split(",").map(s => s.trim()).filter(Boolean);
 
 function take(args: string[], ...names: string[]): string[] {
@@ -118,12 +118,12 @@ async function settingsOk(db: ReturnType<typeof openDb>, p: Project, env: string
   return true;
 }
 
-async function project([action, ...args]: string[]) {
+async function projectCommand([action, ...args]: string[]) {
   const db = openDb();
   if (action === "list") {
-    const all = db.prepare("SELECT name FROM projects ORDER BY name").all();
+    const all = db.prepare("SELECT name FROM projects ORDER BY name").all() as { name: string }[];
     if (!all.length) console.log("No projects yet. Add one: qa project add <name>");
-    for (const { name } of all) console.log(`${name}  ${projectDir(name as string)}`);
+    for (const { name } of all) console.log(`${name}  ${projectDir(name)}`);
     return;
   }
   const [name] = take(args, "project") as [string];
@@ -195,7 +195,7 @@ async function knowledge([action, ...args]: string[]) {
   } else throw new UserError("Use: qa knowledge add | list | search | show | refresh");
 }
 
-async function rules([action, ...args]: string[]) {
+async function rulesCommand([action, ...args]: string[]) {
   const [name, ...more] = take(args, "project") as [string, ...string[]];
   loadProject(name);
   if (action === "export") {
@@ -240,7 +240,7 @@ function draft([kind, ...args]: string[]) {
   } else throw new UserError("Use: qa draft rules | memory | cases");
 }
 
-async function cases([action, ...args]: string[]) {
+async function casesCommand([action, ...args]: string[]) {
   const [name, release] = take(args, "project", "release") as [string, string];
   const db = openDb();
   const p = loadProject(name);
@@ -299,7 +299,7 @@ async function run([action, ...args]: string[]) {
   } else throw new UserError("Use: qa run start | status | finish | list | import");
 }
 
-function report(args: string[]) {
+function reportCommand(args: string[]) {
   const [name, runId] = take(args, "project", "run-id") as [string, string];
   loadProject(name);
   const db = openDb();
@@ -420,14 +420,14 @@ function skill([agent = ""]: string[]) {
   if (agent === "claude") console.log(`\nRecommended: add these rules to your Claude Code settings.json. They keep the agent away from passwords and approvals.\n${JSON.stringify(denyRules(), null, 2)}`);
 }
 
-const COMMANDS: Record<string, (args: string[]) => unknown> = { project, secret, brief: ([name = "", ...modules]) => console.log(brief(openDb(), loadProject(name), modules)), knowledge, rules, draft, run, report, plan, memory, browser, cases, case: testCase, doctor: checkComputer, setup, "install-skill": skill, serve: dashboard, guide: () => console.log(guide()) };
+const COMMANDS: Record<string, (args: string[]) => unknown> = { project: projectCommand, secret, brief: ([name = "", ...modules]) => console.log(brief(openDb(), loadProject(name), modules)), knowledge, rules: rulesCommand, draft, run, report: reportCommand, plan, memory, browser, cases: casesCommand, case: testCase, doctor: checkComputer, setup, "install-skill": skill, serve: dashboard, guide: () => console.log(guide()) };
 
 try {
   const command = Object.hasOwn(COMMANDS, group) ? COMMANDS[group] : undefined;
   if (flags.version) console.log(VERSION);
   else if (flags.help || !group) console.log(HELP);
   else if (!command) throw new UserError(`Unknown command: ${group}. See: qa --help`);
-  else await command(rest);
+  else await command(commandArgs);
 } catch (e) {
   if (!(e instanceof UserError)) throw e;
   console.error(e.message);

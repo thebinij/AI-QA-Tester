@@ -58,7 +58,7 @@ export function saveMemory(db: DatabaseSync, project: Project, name: string, inp
 
 function index(project: string): string {
   const dir = join(dirOf(project), "modules");
-  const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")).sort() : [];
+  const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")).toSorted() : [];
   const lines = files.map(f => {
     const meta = frontMatter(readFileSync(join(dir, f), "utf8"));
     return `- ${meta.module}: ${meta.about} (verified ${meta.last_verified}, ${meta.environment})`;
@@ -93,7 +93,7 @@ function facts(file: string): Fact[] {
   const start = lines[0] === "---" ? lines.indexOf("---", 1) + 1 : 0;
   return lines.flatMap((raw, line) => {
     if (line < start || !raw.trim() || raw.startsWith("#")) return [];
-    const [, text, from, date] = /^\s*(?:- )?(.*?)(?: \[([^\[\],]+), (\d{4}-\d{2}-\d{2})\])?$/.exec(raw)!;
+    const [, text, from, date] = /^\s*(?:- )?(.*?)(?: \[([^[\],]+), (\d{4}-\d{2}-\d{2})\])?$/.exec(raw)!;
     return [{ line, text: text!, ...(from && { from, date }) }];
   });
 }
@@ -131,7 +131,7 @@ export const linksOf = (project: string) => listFacts(project).flatMap(f => [...
 /** Every memory file, the overview first, without the block at its top. */
 export function existingMemory(project: string): { name: string; text: string }[] {
   const dir = join(dirOf(project), "modules");
-  const names = ["app", ...(existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")).map(f => f.slice(0, -3)).sort() : [])];
+  const names = ["app", ...(existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")).map(f => f.slice(0, -3)).toSorted() : [])];
   return names.filter(n => existsSync(pathOf(project, n))).map(name => ({ name, text: readFileSync(pathOf(project, name), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "") }));
 }
 const seenToday = (file: string) => file.replace(/^(---\n[\s\S]*?\nlast_verified: ).*$/m, `$1${today()}`);
@@ -193,7 +193,7 @@ export function reviewMemory(project: Project, now = new Date()): string[] {
       else if (key) seen.set(key, file);
     }
   }
-  for (const s of sources.filter(s => s.kind === "tutorial" && !used.has(`knowledge:${s.id}`))) out.push(`Nothing learned yet from the tutorial ${s.id}: qa knowledge show ${name} ${s.id}`);
+  for (const s of sources.filter(x => x.kind === "tutorial" && !used.has(`knowledge:${x.id}`))) out.push(`Nothing learned yet from the tutorial ${s.id}: qa knowledge show ${name} ${s.id}`);
   for (const l of linksOf(name)) if (!files.includes(l.to)) out.push(`${l.module}: links to ${l.to}, about which nothing is known yet: ${l.text}`);
   if (!files.includes("app")) out.push(`No overview of the app yet: qa memory add ${name} app Purpose <fact>`);
   for (const module of Object.keys(loadRules(name).modules).filter(m => !files.includes(m))) out.push(`Nothing known yet about the module ${module}`);

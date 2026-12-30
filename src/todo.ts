@@ -10,7 +10,7 @@ import { UserError } from "./types.ts";
 
 const releasesOf = (name: string) => {
   const dir = join(projectDir(name), "releases");
-  return existsSync(dir) ? readdirSync(dir).filter(r => existsSync(join(dir, r, "cases.json"))).sort() : [];
+  return existsSync(dir) ? readdirSync(dir).filter(r => existsSync(join(dir, r, "cases.json"))).toSorted() : [];
 };
 
 /** Releases with cases that may run, and the environments where a run can start now. */

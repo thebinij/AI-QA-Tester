@@ -120,3 +120,11 @@ This file is public. Never write passwords, real data or private project names h
 - Videos are 1280 x 720 by default. `video_quality: small` in `project.yaml` gives 960 x 540.
 - Framing costs about 1 to 2 seconds for each action and check.
 - Only the first tab's video is shortened.
+
+## 2026-12-30: Linter
+
+- oxlint with type-aware rules runs in `npm test`. ESLint was not possible: its TypeScript plugin does not support TypeScript 7 yet.
+- Only rules that find mistakes are on. Style rules are not, and no formatter was added.
+- Switched off: `consistent-return` (it refuses early returns of a command), `no-unsafe-type-assertion` (database rows and JSON have no types) and `consistent-function-scoping`.
+- Its findings were unused or repeated names, unclear types and similar. None changed what AI-QA does.
+- In `cli.ts`, commands whose name is also used for a variable end in `Command`.

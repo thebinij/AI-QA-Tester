@@ -72,7 +72,7 @@ ${field("session_api", "Paths that only keep the login alive", value("session_ap
 
 export function saveSettings(db: DatabaseSync, name: string, form: URLSearchParams) {
   changeProject(db, name, p => {
-    for (const [env, settings] of Object.entries(p.environments)) settings.url = text(form, `url.${env}`);
+    for (const [env, saved] of Object.entries(p.environments)) saved.url = text(form, `url.${env}`);
     const env = text(form, "new_env"), url = text(form, "new_url");
     need(Boolean(env) === Boolean(url), "A new environment needs a name and an address.");
     need(!env || !Object.hasOwn(p.environments, env), `Environment ${env} already exists.`);
@@ -94,7 +94,7 @@ export async function deleteProject(db: DatabaseSync, name: string, form: URLSea
 /** What the agent is told before it works. Each entry can be changed here, and then counts as the developer's word. */
 export function memoryPage(db: DatabaseSync, name: string, form?: URLSearchParams, message?: string): Page {
   const project = loadProject(name), rules = loadRules(name), all = listFacts(name), ways = listWays(db, name), review = reviewMemory(project);
-  const modules = ["app", ...new Set([...Object.keys(rules.modules), ...all.map(f => f.module), ...ways.map(w => w.module)].filter(m => m !== "app").sort())];
+  const modules = ["app", ...new Set([...Object.keys(rules.modules), ...all.map(f => f.module), ...ways.map(w => w.module)].filter(m => m !== "app").toSorted())];
   const action = `method="post" action="/project/${e(name)}/memory"`;
   const pick = (key: string, values: string[]) => values.map(v => `<option${form?.get(key) === v ? " selected" : ""}>${e(v)}</option>`).join("");
   const source = (from: string) => e(from === "owner" ? "you" : from === "app" || from === "observed" ? "seen in the app" : from);

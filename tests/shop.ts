@@ -1,7 +1,7 @@
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-const PAGE = (body: string) => `<!doctype html><meta charset="utf-8"><title>Shop</title><link rel="icon" href="data:,">${body}`;
+const PAGE = (content: string) => `<!doctype html><meta charset="utf-8"><title>Shop</title><link rel="icon" href="data:,">${content}`;
 
 // the form appears late, as in apps that build the page with scripts
 const LOGIN = PAGE(`<label>Search <input></label><button>Go</button><form hidden><label>Email <input id="u"></label><label>Password <input id="p" type="password"></label><button type="button">Show password</button><button>Log in</button></form>
@@ -44,7 +44,7 @@ async function body(req: IncomingMessage) {
 export async function startShop() {
   const orders: string[] = ["first@example.com"];
   let forwarded = false;
-  const server = createServer(async (req, res) => {
+  const answer = async (req: IncomingMessage, res: ServerResponse) => {
     const signedIn = req.headers.cookie?.includes("sid=1");
     const send = (code: number, type: string, text: string, headers = {}) => res.writeHead(code, { "content-type": type, ...headers }).end(text);
     if (req.url === "/api/login") {
@@ -61,7 +61,8 @@ export async function startShop() {
     if (req.url === "/mocked") return send(200, "text/html", INSTALL("/mock.js"));
     if (req.url === "/forwarded") return send(200, "text/html", INSTALL("/forward.js"));
     return send(200, "text/html", ORDERS);
-  }).listen(0, "127.0.0.1");
+  };
+  const server = createServer((req, res) => void answer(req, res)).listen(0, "127.0.0.1");
   await new Promise(done => server.once("listening", done));
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, orders, forwarded: () => forwarded, close: () => { server.closeAllConnections(); server.close(); } };
 }

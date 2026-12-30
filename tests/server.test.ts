@@ -166,8 +166,8 @@ test("dashboard: adds a project and changes its settings", async () => {
   assert.doesNotMatch((await ask(memory)).body, /<option>Steps/);
   // a refused change keeps what the person typed
   const long = `A <long> note ${"x".repeat(300)}`;
-  for (const form of [{ ...add, text: long }, { do: "save", module: "app", part: add.text, text: long }] as Record<string, string>[]) {
-    const { status, body } = await submit(memory, form);
+  for (const refused of [{ ...add, text: long }, { do: "save", module: "app", part: add.text, text: long }] as Record<string, string>[]) {
+    const { status, body } = await submit(memory, refused);
     assert.equal(status, 400);
     assert.match(body, /role="alert">One fact is at most 300[\s\S]*autofocus>A &lt;long&gt; note x{300}</);
   }
@@ -217,7 +217,7 @@ fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ args: process.argv.sl
 console.log("I <could> not go on.");
 if (fs.existsSync(${JSON.stringify(wait)})) setInterval(() => {}, 1000);
 `, { mode: 0o755 });
-  const until = async (what: string, ok: () => unknown) => { for (const end = Date.now() + 10_000; !await ok();) { assert.ok(Date.now() < end, what); await new Promise(done => setTimeout(done, 50)); } };
+  const until = async (what: string, ok: () => unknown) => { for (const end = Date.now() + 10_000; !await ok();) { assert.ok(Date.now() < end, what); await new Promise(next => setTimeout(next, 50)); } };
   const { PATH, ANTHROPIC_API_KEY } = process.env;
   addProject(db, "auto", "uat", "https://auto.example.com", ["admin"]);
   replaceRules("auto", "version: 1\nmodules:\n  orders: {api: [/orders]}\nrules:\n  - {id: ORD-1, module: orders, text: t, source: owner}\n");

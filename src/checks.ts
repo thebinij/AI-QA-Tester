@@ -10,7 +10,7 @@ export function readNumber(text: string): number {
   const latin = text.replace(/[०-९]/g, d => String(d.charCodeAt(0) - 0x966));
   const found = latin.match(/-?\d[\d,]*(?:\.\d+)?/g) ?? [];
   need(found.length === 1, `Point at an element with exactly one number. Found: "${clean(text).slice(0, 100)}"`);
-  return Number(found[0]!.replaceAll(",", ""));
+  return Number(found[0].replaceAll(",", ""));
 }
 
 /** Compares the text of the page with the check. `before` is the earlier number, for changes_by. */

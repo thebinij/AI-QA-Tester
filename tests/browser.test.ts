@@ -43,7 +43,7 @@ test("browser: logs in, hides the password and leaves no copy of it", async () =
   assert.doesNotMatch(await browse(s, "snapshot", []), /s3cret-pass/);
   assert.deepEqual(readdirSync(secretsDir()), ["shop.uat.json"]);
   const folder = join(projectDir("shop"), ".browser");
-  for (const f of readdirSync(folder, { recursive: true, withFileTypes: true }).filter(f => f.isFile()))
+  for (const f of readdirSync(folder, { recursive: true, withFileTypes: true }).filter(x => x.isFile()))
     assert.doesNotMatch(readFileSync(join(f.parentPath, f.name), "utf8"), /s3cret-pass/, f.name);
 });
 

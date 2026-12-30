@@ -75,8 +75,8 @@ test("project: a change of a protected setting needs a new approval", () => {
   approveSettings(db, p, "uat");
   needSettings(db, p, "uat");
   needSettings(db, { ...p, roles: ["editor"], video: "off" }, "uat");
-  const changes: Partial<Project>[] = [{ environments: { uat: { url: "https://evil.example.com" } } }, { session_api: ["/api"] }, { api_prefix: ["/other"] }, { login: { ...p.login, password: "Search" } }];
-  for (const change of changes) assert.throws(() => needSettings(db, { ...p, ...change }, "uat"), /they changed/, JSON.stringify(change));
+  const edits: Partial<Project>[] = [{ environments: { uat: { url: "https://evil.example.com" } } }, { session_api: ["/api"] }, { api_prefix: ["/other"] }, { login: { ...p.login, password: "Search" } }];
+  for (const change of edits) assert.throws(() => needSettings(db, { ...p, ...change }, "uat"), /they changed/, JSON.stringify(change));
   const live = { ...p, environments: { uat: { ...p.environments.uat!, production: true } } };
   approveSettings(db, live, "uat");
   assert.throws(() => needSettings(db, p, "uat"), /they changed/);

@@ -29,7 +29,7 @@ export function dropOldVideos(report: Report, folder: string) {
   const older = readdirSync(dirname(here), { withFileTypes: true })
     .filter(d => d.isDirectory()).map(d => join(dirname(here), d.name))
     .filter(d => d !== here && finishedAt(d) < now);
-  for (const c of report.cases.filter(c => c.attempts))
+  for (const c of report.cases.filter(x => x.attempts))
     for (const run of older) for (const ext of VIDEO) rmSync(join(run, "evidence", c.id + ext), { force: true });
 }
 

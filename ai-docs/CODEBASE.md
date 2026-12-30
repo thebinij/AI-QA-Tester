@@ -20,6 +20,7 @@ docs/guide.md        details for users; the README stays short
 dist/                build output, ignored by Git; the installed qa command runs it
 ai-docs/             this map and the change log
 tsconfig.json        type check for src and tests
+.oxlintrc.json       linter rules
 tsconfig.build.json  build of src into dist
 ```
 
