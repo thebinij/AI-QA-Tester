@@ -1,0 +1,23 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: npm run check
+      # the tests that need no browser; run all of them with npm test before tagging
+      - run: node --test tests/core.test.ts tests/server.test.ts
+      - run: mv "$(npm pack --silent | tail -1)" ai-qa.tgz
+      - run: gh release create "$GITHUB_REF_NAME" ai-qa.tgz --verify-tag --latest --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -14,6 +14,11 @@ This file is public. Never write passwords, real data or private project names h
 
 ---
 
+## 2026-12-30: Easy install for other developers
+- Changed: added `qa setup`, a release workflow, `docs/guide.md` and `CONTRIBUTING.md`. The README is now only install and first test. `qa project add` asks for the test login. `prepare` became `prepack`, so installing the package runs no script.
+- Why: new users should not need the source code. The package comes from GitHub Releases, because that needs no npm account.
+- Open: the install address works only after the first version tag is pushed. The workflow was not run yet. Only macOS was tried.
+
 ## 2026-12-30: Dashboard, full summary, and more agents
 - Changed: added `src/server.ts` and `src/todo.ts`, `qa serve` (in the background, `qa serve stop`), `qa guide`, and `qa install-skill codex | opencode`. The summary now shows the reasons for a hold, changes since the last run, failed cases first, time and test data.
 - Why: plain pages from Node's own HTTP server instead of React and Fastify: three screens need no build and no new dependency. Approving stays in the terminal, because an agent could call the dashboard's address too. The dashboard shows the command instead.
