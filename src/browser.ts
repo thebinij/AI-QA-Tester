@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -231,6 +231,12 @@ export const settle = (s: Session) =>
   run(s, `async page => { await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {}); await page.waitForTimeout(500); return true; }`);
 
 export const screenshot = async (s: Session, path: string) => { if (existsSync(folder(s))) await playwright(s, "screenshot", `--filename=${path}`); };
+/** What the browser shows now, for the live view. Not saved with the run. */
+export async function livePicture(s: Session): Promise<Buffer | undefined> {
+  const file = join(folder(s), "live.png");
+  await screenshot(s, file);
+  return existsSync(file) ? readFileSync(file) : undefined;
+}
 export const videoChapter = (s: Session, title: string) => playwright(s, "video-chapter", "--", title);
 /** The password if the page showed it, for comparing only. Never store or print the result. */
 export const withPassword = (s: Session, text: string) =>

@@ -152,6 +152,63 @@ test("dashboard: deletes a project only by name, and keeps a copy", async () => 
   assert.equal(listRuns(db, "shop").length, 2);
 });
 
+test("dashboard: runs approved cases with an agent in the background, and stops it", async () => {
+  const bin = join(tmp, "bin"), seen = join(tmp, "seen.json"), wait = join(tmp, "wait");
+  mkdirSync(bin);
+  // stands in for Claude Code: notes what it was given, then ends, or waits if told to
+  writeFileSync(join(bin, "claude"), `#!${process.execPath}
+const fs = require("fs");
+if (process.argv[2] === "--version") process.exit();
+fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ args: process.argv.slice(2), key: process.env.ANTHROPIC_API_KEY, prompt: fs.readFileSync(0, "utf8"), pid: process.pid }));
+console.log("I <could> not go on.");
+if (fs.existsSync(${JSON.stringify(wait)})) setInterval(() => {}, 1000);
+`, { mode: 0o755 });
+  const until = async (what: string, ok: () => unknown) => { for (const end = Date.now() + 10_000; !await ok();) { assert.ok(Date.now() < end, what); await new Promise(done => setTimeout(done, 50)); } };
+  const { PATH, ANTHROPIC_API_KEY } = process.env;
+  addProject(db, "auto", "uat", "https://auto.example.com", ["admin"]);
+  replaceRules("auto", "version: 1\nmodules:\n  orders: {api: [/orders]}\nrules:\n  - {id: ORD-1, module: orders, text: t, source: owner}\n");
+  draftCases(loadProject("auto"), loadRules("auto"), "v7", JSON.stringify([{ id: "A", role: "admin", module: "orders", expected: "e", rules: ["ORD-1"], checks: [{ id: "c", what: "Title", equals: "x" }] }]));
+  const form = { release: "v7", env: "uat", cases: "all" };
+  const start = () => submit("/project/auto/run", form);
+  try {
+    process.env.PATH = join(tmp, "nothing");
+    assert.match((await start()).body, /needs Claude Code/);
+    process.env.PATH = `${bin}:${PATH}`;
+    process.env.ANTHROPIC_API_KEY = "must-not-be-used";
+    assert.match((await start()).body, /not approved, or they changed/);
+    approveSettings(db, loadProject("auto"), "uat");
+    assert.doesNotMatch((await ask("/")).body, /project\/auto\/run/);
+    approveCase(db, "auto", "v7", loadCases(loadProject("auto"), loadRules("auto"), "v7")[0]!);
+    assert.match((await ask("/")).body, /project\/auto\/run[\s\S]*<option>v7/);
+    assert.equal((await ask("/project/auto/run", { method: "POST", headers: { origin: "https://evil.example.com" }, form })).status, 403);
+
+    const path = (await start()).headers.location!;
+    await until("the agent ended", async () => /agent ended before[\s\S]*I &lt;could&gt; not go on/.test((await ask(path)).body));
+    const first = JSON.parse(readFileSync(seen, "utf8"));
+    assert.equal(first.key, undefined);
+    assert.match(first.prompt, /release v7[\s\S]*# AI-QA/);
+    assert.ok(first.args.includes("--restricted"));
+    assert.deepEqual(first.args.filter((a: string) => a.startsWith("Bash(")), ["browser", "case", "run status", "run finish", "memory show", "cases show"].map(c => `Bash(qa ${c} *)`));
+    assert.ok(first.args.indexOf("--disallowedTools") > first.args.indexOf("Bash(qa cases show *)"));
+    assert.match((await start()).body, /still running/);
+    assert.match((await ask("/")).body, /Running now:[\s\S]*0 of 1 cases done/);
+    assert.equal((await ask(`${path}live.png`)).status, 404);
+
+    writeFileSync(wait, "");
+    assert.equal((await submit(`${path}continue`, {})).status, 303);
+    await until("the second agent started", () => JSON.parse(readFileSync(seen, "utf8") || "{}").pid !== first.pid);
+    assert.match((await ask(path)).body, /working in the background/);
+    assert.match((await submit(`${path}continue`, {})).body, /already working/);
+    assert.equal((await submit(`${path}stop`, {})).status, 303);
+    const { pid } = JSON.parse(readFileSync(seen, "utf8"));
+    await until("the agent was stopped", () => { try { process.kill(pid, 0); return false; } catch { return true; } });
+    assert.match((await ask(path)).body, /Hold/);
+  } finally {
+    process.env.PATH = PATH;
+    if (ANTHROPIC_API_KEY === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = ANTHROPIC_API_KEY;
+  }
+});
+
 test("command line: a dashboard of an older version is replaced", async () => {
   const home = join(tmp, "upgrade");
   mkdirSync(home);

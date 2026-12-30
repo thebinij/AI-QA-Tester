@@ -39,7 +39,7 @@ You can also give it a release note: `Test the release note release-2.html for s
 
 **4. Approve what it wants to test.** The dashboard shows the command to run in your terminal.
 
-**5. See the results** and videos in the dashboard.
+**5. Watch the tests live** in the dashboard, then see the results and videos. You can stop a run there. To repeat approved tests, press "Run tests": Claude Code runs them in the background.
 
 Use a test environment and a test account with a plain username and password. Single sign-on, one-time codes and captcha are not supported.
 

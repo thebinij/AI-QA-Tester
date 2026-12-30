@@ -20,6 +20,14 @@ Details for when you need them. To start, the [README](../README.md) is enough.
 | Stop the dashboard | `qa serve stop` |
 | See every command, or the version | `qa --help`, `qa --version` |
 
+## Run tests from the dashboard
+
+"Run tests" appears when a release has approved cases. It starts Claude Code in the background with your own login, so it uses your plan. That agent may only use the `qa` commands for testing, and it stops at the run's time limit. An `ANTHROPIC_API_KEY` is not passed to it. At most 3 can run at once.
+
+While a case runs, the page shows what the browser shows, and the last actions. "Stop the run" ends the agent and the run. If the agent ends too early, the page shows its last message and a button to continue. The agent's output is in `agent.log` in the run's folder.
+
+With Codex, opencode or another agent, ask it to run the tests. The live page and Stop work the same way.
+
 ## Protected settings
 
 You approve a project's address, production mark, login labels and API paths once per environment. `qa secret set` asks for it with the first password. After any change, nobody can log in or test until you run `qa project approve shop`. So an agent cannot send your test password to another address, or allow itself to change data.

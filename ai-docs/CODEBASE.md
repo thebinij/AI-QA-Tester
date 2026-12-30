@@ -43,16 +43,17 @@ User data is outside the repository: see "Where your data lives" in `README.md`.
 | `releases.ts` | Recognises a release note by its text; finds earlier runs | `fingerprint`, `linkRelease`, `earlierRuns` |
 | `plan.ts` | Creates the one plan per release note | `makePlan` |
 | `agents.ts` | Installs the skill for each agent, recommends permission rules, checks the computer | `installSkill`, `findAgents`, `guide`, `denyRules`, `missingDenyRules`, `doctor` |
-| `browser.ts` | Logs in, blocks writes, runs the allowed browser commands. Logs API calls, reads elements, records video | `openBrowser`, `browse`, `closeBrowser`, `closeAllBrowsers`, `startCase`, `caseCalls`, `endCase`, `readElement`, `testBrowser`, `installBrowser`, `Session` |
+| `browser.ts` | Logs in, blocks writes, runs the allowed browser commands. Logs API calls, reads elements, records video | `openBrowser`, `browse`, `closeBrowser`, `closeAllBrowsers`, `livePicture`, `startCase`, `caseCalls`, `endCase`, `readElement`, `testBrowser`, `installBrowser`, `Session` |
 | `cases.ts` | Reads, drafts and approves `releases/<release>/cases.json`; test data | `parseCases`, `loadCases`, `draftCases`, `approveCase`, `caseApproved`, `testData`, `fillIn` |
 | `checks.ts` | Compares page text with a check. No browser, no database | `Check`, `compare`, `readNumber` |
-| `runner.ts` | The life of a run and its cases | `startRun`, `activeRun`, `startCase`, `act`, `readBefore`, `checkCase`, `endCase`, `finishRun`, `stopRun`, `status` |
+| `runner.ts` | The life of a run and its cases | `startRun`, `activeRun`, `startCase`, `act`, `readBefore`, `checkCase`, `endCase`, `finishRun`, `stopRun`, `openSession`, `status` |
 | `judge.ts` | Decides status, confidence and verdict from API calls | `judge`, `verdict`, `relevantCalls`, `pathPattern` |
 | `validate.ts` | Checks a run before and after | `validateRequest`, `validateResult` |
 | `runs.ts` | Saves, imports, lists and loads runs; the summary compared with the run before | `summaryOf`, `saveRun`, `importRun`, `listRuns`, `loadRun`, `writeSummary` |
 | `server.ts` | The dashboard: pages, media, Stop, and running in the background | `serve`, `running`, `startBackground`, `stopBackground` |
 | `forms.ts` | The dashboard's pages to add, change and delete a project | `newProject`, `settings`, `createProject`, `saveSettings`, `deleteProject` |
-| `todo.ts` | What is waiting for the developer, with the command | `waiting` |
+| `launcher.ts` | Starts and stops Claude Code in the background for the Run button, with a fixed list of allowed commands | `launch`, `stopAgent`, `agentOf`, `needAgent` |
+| `todo.ts` | What is waiting for the developer, with the command; what can be run | `waiting`, `runnable` |
 | `report.ts` | Builds the summary page, removes old videos | `render`, `changes`, `prunePassed`, `dropOldVideos` |
 | `html.ts` | Visible text from HTML; escaping; the shared page style | `textItems`, `escapeHtml`, `page`, `tag`, `when` |
 
@@ -73,7 +74,7 @@ The examples in `SKILL.md` are tested: they must stay valid drafts, and its comm
 - **Memory:** `saveMemory` rejects stored secrets, missing headings and files over 150 lines. It keeps the old version in `memory_history`.
 - **Verdict:** `judge` keeps only the module's own API calls and applies the status rules. `verdict` gives HOLD unless every case is PASS and there are no gaps. Imported runs keep the verdict in their file.
 - **Run:** `startRun` copies the cases into `runs.plan`, so later edits of the file do not matter. `startCase` checks approvals, opens video and allows writes only if the case has an `action`. `checkCase` reads the page itself. `endCase` builds the status from the checks and calls `judge`. `finishRun` runs `validateResult` and writes the summary.
-- **Dashboard:** `serve` builds each page on the server. `/app.js` fetches the page again every 2 seconds while it is marked `data-live`. A finished run shows the same page as `summary.html`. `dashboard.json` in the workspace holds the process ID and port of the background dashboard. `qa serve` and `qa setup` replace one from another version.
+- **Dashboard:** `serve` builds each page on the server. `/app.js` fetches the page again every second while it is marked `data-live`. `live.png` is a new screenshot of the open case for each request, never saved with the run, and only after the first action, so the login is not shown. A finished run shows the same page as `summary.html`. `dashboard.json` in the workspace holds the process ID and port of the background dashboard. `qa serve` and `qa setup` replace one from another version.
 - **Delete a project:** `removeProject` copies the database and moves the folder to `removed/`, then deletes the rows and passwords. The dashboard can call it because it can be undone. Approvals and passwords stay in the terminal.
 - **Report:** `qa report` loads a run from the database and writes `summary.html` in the run's folder.
 

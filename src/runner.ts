@@ -318,6 +318,12 @@ export async function stopRun(db: DatabaseSync, run: Run) {
   return finishRun(db, run);
 }
 
+/** The open case's browser, once the agent has acted in it. Before that, the login page could be showing. */
+export function openSession(db: DatabaseSync, run: Run): browser.Session | undefined {
+  const open = openAttempt(db, run);
+  return open?.attempt.actions.length ? session(run, open.c) : undefined;
+}
+
 /** What is done and what is left, for continuing in a new session. */
 export function status(db: DatabaseSync, run: Run) {
   const done = results(db, run);
@@ -327,5 +333,5 @@ export function status(db: DatabaseSync, run: Run) {
     const byId = new Map(checked.all(run.row.id, c.id).map(r => [r.check_id, Boolean(r.matched)]));
     return c.checks.map(k => ({ what: k.what, matched: byId.get(k.id) }));
   };
-  return { open: open?.c.id, actions: open?.attempt.actions.length ?? 0, cases: run.plan.cases.map(c => ({ id: c.id, expected: c.expected, checks: checks(c), role: c.role, status: done.get(c.id)?.status ?? "to do", reason: done.get(c.id)?.reason ?? "" })) };
+  return { open: open?.c.id, actions: open?.attempt.actions ?? [], cases: run.plan.cases.map(c => ({ id: c.id, expected: c.expected, checks: checks(c), role: c.role, status: done.get(c.id)?.status ?? "to do", reason: done.get(c.id)?.reason ?? "" })) };
 }

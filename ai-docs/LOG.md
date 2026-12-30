@@ -14,6 +14,12 @@ This file is public. Never write passwords, real data or private project names h
 
 ---
 
+## 2026-12-30: Run button and live view
+- Changed: added `src/launcher.ts`. The dashboard starts approved cases with `claude -p`, stops the agent with the run, and offers to continue when the agent ends early. The live page shows the browser and the last actions.
+- Why: the owner wants to run, stop and watch tests in the browser. The agent runs with `--restricted` and an allow list, because nobody is there to answer permission questions.
+- Tested: with a stand-in for Claude Code, and a real browser.
+- Open: not tried with the real Claude Code. The list of started agents is lost when the dashboard restarts. No queue: a fourth run is refused.
+
 ## 2026-12-30: Project settings need approval
 - Changed: address, production mark, login labels, `api_prefix` and `session_api` are approved per environment, with `qa project approve` or while storing a password. Any change cancels the approval.
 - Why: an agent can edit `project.yaml` or call the dashboard. It could have sent the password to another address, or allowed itself to write.
